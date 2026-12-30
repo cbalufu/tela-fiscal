@@ -4,7 +4,7 @@
 
 *Tela* means "to pay tax" in Tonga.
 
-- **Status:** `core` is built (milestone 1). This code has not been run against FDMS.
+- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. This code has not been run against FDMS.
 - **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
 - **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
 
@@ -133,6 +133,16 @@ The printed verification code is the same 16 characters in groups of four, such 
 
 The spec describes the MD5 input as the hexadecimal signature. Read this as the raw signature bytes, not the hex text. A published test-mode receipt matches the raw bytes and not the hex text. Receipts from the earlier client, made this way, showed as valid on ZIMRA's site.
 
+### 5.5 Tax and rounding
+
+`core` works out the tax and totals itself, so an app can't send a tax that doesn't match its lines. The app gives each line's total and its tax ID; the rate comes from FDMS config.
+
+- **Line total:** price × quantity, rounded to the cent. ZIMRA's own sample invoice (§10.1) prints 0.555 × 1081.08 = 599.9994 as 600.00.
+- **Tax:** once for each tax, on the sum of its lines, never line by line. Prices with tax: sum × rate ÷ (100 + rate). Prices without tax: sum × rate ÷ 100.
+- **OPEN:** halves round away from zero. The spec doesn't say how to round, or how big a difference FDMS accepts. All rounding goes through one function, `divide` in `amounts.rs`. See question 9.
+
+At 14.5%, 15% and 15.5%, tax on prices that include it never lands exactly on half a cent. There, the choice only affects line totals and prices without tax.
+
 ## 6. Test vectors
 
 `vectors/receipts.json` holds the data. **ZIMRA's published samples can't all be used as they are.** Each hash was recomputed, and this is what reproduces it:
@@ -202,7 +212,21 @@ Sending the same device ID, global number and hash again returns the original re
 | Grey | An earlier receipt is missing; rechecked when it arrives | No |
 | Red | Major problem, such as a bad signature or wrong total | No |
 
-A day blocked by Red receipts may need a manual close by the supplier in ZIMRA's portal, or by a ZIMRA officer (§2.3). Implement the checks in §8.2.1 locally so this stays rare.
+A day blocked by Red receipts may need a manual close by the supplier in ZIMRA's portal, or by a ZIMRA officer (§2.3). To keep this rare, `core` checks a receipt against §8.2.1 before it takes a number, and reports every problem at once.
+
+| Rules | Kept by |
+|---|---|
+| RCPT014, 016, 018, 021, 022, 024, 025, 028, 033 to 036, 039 to 042, 047, 048 | `ReceiptDraft::check` |
+| RCPT015, 017, 019, 023, 026, 027, 029, 037, 038, 043 | Can't happen: the types don't allow it, or `core` works out the value |
+| RCPT020, 030 | `sign` and `receipt_date` in `core` |
+| RCPT011, 012, 013, 032 | The engine, from its own records. An invoice number used on another device can't be seen |
+| RCPT010, 031 | Not checked. FDMS's currency list and clock tolerance aren't in its config |
+
+Some of these surprise people:
+
+- **A price of zero is Red.** Show a free item as a sale at its price, with a discount line for the same amount.
+- **A receipt to the taxpayer's own TIN** is accepted, but then the day won't close. The earlier client found this. `core` refuses it.
+- RCPT014 and RCPT041 are only Yellow, but §9 forbids issuing receipts then, so `core` refuses those too.
 
 ### 7.6 Fiscal day
 
@@ -226,8 +250,8 @@ Always derive counters from the stored receipts, and check them against the runn
 ### 8.1 Submitting a receipt
 
 1. Check the idempotency key. If it was used before, return the earlier result. If the same key arrives with different content, return an error.
-2. Validate locally against the FDMS rules.
-3. Check the clock, the open day and the certificate.
+2. Check the clock, the open day and the certificate.
+3. Check the receipt against the FDMS rules (section 7.5).
 4. In one transaction: assign numbers, compute the hash, sign, update the counters, save, add to the queue.
 5. Return the receipt data to the app. It can be printed now.
 6. Send from the queue in order, and store the response.
@@ -453,6 +477,8 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 | 8 | How a Red receipt should be corrected | ZIMRA |
 | 9 | Rounding method, and how much difference FDMS tolerates | Test environment |
 | 10 | Licence | **Decided, 30 December 2026:** Apache-2.0. Closed-source POS apps can embed Tela, and it includes a patent grant |
+| 11 | Can a note credit a receipt whose tax rate has since ended? RCPT036 wants the original's rate, but RCPT025 wants a rate valid on the note's own date | Test environment or ZIMRA |
+| 12 | Must a buyer's TIN have exactly ten digits? The spec allows up to ten characters | Test environment |
 
 ### Evidence so far
 
@@ -468,7 +494,9 @@ None of this replaces running Tela itself against the test environment. "The ear
 | 6 | **Settled: yes** | The published test-mode receipt matches raw bytes only. The earlier client's receipts showed as valid on ZIMRA's site | Uses raw bytes |
 | 7 | Likely answer | "Reset Device Activation" in ZIMRA's portal, then register again. Written down for the earlier client, with no record of a test | Not needed yet |
 | 8 | Partly settled | A Red receipt is stored and can't be withdrawn. The day has to be closed in ZIMRA's portal, and a credit note reverses the receipt | Not needed yet |
-| 9 | Open | The earlier client rounds halves away from zero, once per tax, and FDMS accepted its receipts. The difference FDMS tolerates was not measured | Doesn't calculate tax yet |
+| 9 | Open | The earlier client rounds halves away from zero, once per tax, and FDMS accepted its receipts. The difference FDMS tolerates was not measured | Does the same, and expects line totals to match exactly |
+| 11 | Open | Only the two rules, which contradict each other here | Refuses it, following RCPT025 |
+| 12 | Open | The earlier client requires ten digits. ZIMRA's sample invoices print eight, nine and ten | Requires ten |
 
 Settle 1 and 2 first. A wrong answer to either means rejected receipts or days that won't close.
 
