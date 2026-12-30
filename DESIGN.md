@@ -371,7 +371,7 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 | 7 | Recovery after a lost key | ZIMRA |
 | 8 | How a Red receipt should be corrected | ZIMRA |
 | 9 | Rounding method, and how much difference FDMS tolerates | Test environment |
-| 10 | Licence: Apache-2.0 (suggested), or MPL-2.0 to keep changes to these files open | Maintainer, before the first outside contribution |
+| 10 | Licence | **Decided, 30 December 2026:** Apache-2.0. Closed-source POS apps can embed Tela, and it includes a patent grant |
 
 ### Evidence so far
 
