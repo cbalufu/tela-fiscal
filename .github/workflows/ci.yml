@@ -38,7 +38,7 @@ jobs:
       - run: cargo +stable clippy --all-targets --locked -- -D warnings
 
   # The oldest compiler we promise, and the phones that will embed the engine.
-  # SQLite is C, so each phone needs its own maker's compiler.
+  # SQLite and AWS-LC are C, so each phone needs its own maker's compiler.
   portability:
     runs-on: ubuntu-latest
     timeout-minutes: 15

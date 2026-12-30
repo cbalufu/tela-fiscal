@@ -77,6 +77,18 @@ impl Transaction for CrashingTransaction<'_> {
     fn starting_point(&mut self, device: DeviceId) -> Stored<StartingPoint> {
         self.0.starting_point(device)
     }
+    fn set_registration(&mut self, registration: &Registration) -> Stored<()> {
+        self.1.around(|| self.0.set_registration(registration))
+    }
+    fn registration(&mut self, device: DeviceId) -> Stored<Option<Registration>> {
+        self.0.registration(device)
+    }
+    fn add_certificate(&mut self, device: DeviceId, pem: &str) -> Stored<()> {
+        self.1.around(|| self.0.add_certificate(device, pem))
+    }
+    fn latest_certificate(&mut self, device: DeviceId) -> Stored<Option<String>> {
+        self.0.latest_certificate(device)
+    }
     fn add_config(&mut self, device: DeviceId, response: &str) -> Stored<()> {
         self.1.around(|| self.0.add_config(device, response))
     }

@@ -83,37 +83,45 @@ pub trait Signer: Send + Sync {
     fn protection(&self) -> KeyProtection;
 }
 
-/// Signs a hash, then checks the result against the signer's own public key.
+/// Signs a receipt or fiscal day, and encodes the signature for FDMS.
 ///
 /// A bad signature is a Red receipt that blocks closing the day, so it has to
 /// be caught here, before the receipt takes a number.
 pub fn sign(signer: &dyn Signer, hash: &FiscalHash) -> Result<DeviceSignature, SignError> {
+    Ok(match sign_checked(signer, hash.as_bytes())? {
+        Signed::EcdsaP256(signature) => signature.to_device_signature(),
+        Signed::Rsa2048(signature) => signature.to_device_signature(),
+    })
+}
+
+/// Signs a SHA-256 digest, then checks the result against the signer's own
+/// public key.
+pub fn sign_checked(signer: &dyn Signer, digest: &[u8; 32]) -> Result<Signed, SignError> {
     let algorithm = signer.algorithm();
     let key = signer.public_key_der()?;
     let bad_key = SignError::BadPublicKey(algorithm);
-    let digest = hash.as_bytes();
-    let verified = match (algorithm, signer.sign_digest(digest)?) {
+    let signed = signer.sign_digest(digest)?;
+    let verified = match (algorithm, &signed) {
         (KeyAlgorithm::EcdsaP256, Signed::EcdsaP256(signature)) => {
             VerifyingKey::from_public_key_der(&key)
                 .map_err(|_| bad_key)?
                 .verify_prehash(digest, &signature.0)
-                .map(|()| signature.to_device_signature())
         }
         (KeyAlgorithm::Rsa2048, Signed::Rsa2048(signature)) => {
             let key = rsa::PublicKey::from_public_key_der(&key)
                 .ok()
                 .filter(|key| key.n().bit_width() == RSA_BITS)
                 .ok_or(bad_key)?;
-            pkcs1v15::VerifyingKey::<Sha256>::new(key)
-                .verify_prehash(digest, &signature.0)
-                .map(|()| signature.to_device_signature())
+            pkcs1v15::VerifyingKey::<Sha256>::new(key).verify_prehash(digest, &signature.0)
         }
         (KeyAlgorithm::EcdsaP256, Signed::Rsa2048(_))
         | (KeyAlgorithm::Rsa2048, Signed::EcdsaP256(_)) => {
             return Err(SignError::WrongAlgorithm(algorithm));
         }
     };
-    verified.map_err(|_| SignError::DoesNotVerify)
+    verified
+        .map(|()| signed)
+        .map_err(|_| SignError::DoesNotVerify)
 }
 
 /// The only RSA key size ZIMRA accepts.
@@ -145,9 +153,14 @@ impl RsaSignature {
             .map_err(|_| SignError::Malformed)
     }
 
+    /// The 256 bytes, which certificates and TLS use as they are.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.to_vec()
+    }
+
     /// The bytes to send to FDMS.
     pub fn to_device_signature(&self) -> DeviceSignature {
-        DeviceSignature(self.0.to_vec())
+        DeviceSignature(self.to_bytes())
     }
 }
 

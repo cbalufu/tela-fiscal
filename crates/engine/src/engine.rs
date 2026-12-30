@@ -7,8 +7,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tela_fiscal_core::{DeviceId, FiscalDayNo, ReceiptGlobalNo, Signer};
 
 use crate::clock::{Clock, SystemClock};
+use crate::connection::{DeviceCertificate, Registration};
 use crate::device::Device;
 use crate::error::{EngineError, OpenError};
+use crate::fdms::{self, Fdms, FdmsDay};
 use crate::storage::{StartingPoint, Storage, Transaction};
 
 /// The last numbers used before Tela took over a device. Leave them out for a
@@ -23,7 +25,7 @@ pub struct LastNumbers {
 
 /// An open database. Only one engine can have it open at a time.
 pub struct Engine {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
 }
 
 /// What the engine and its devices share.
@@ -75,6 +77,51 @@ impl Engine {
                 Err(EngineError::DeviceExists(device))
             }
         })
+    }
+
+    /// Adds a device, and continues from the last numbers that FDMS has. Its last
+    /// fiscal day must be closed.
+    ///
+    /// If the device was used before and a day was closed by hand, FDMS can
+    /// report a lower receipt number than was used. Then use
+    /// [`Engine::add_device`] with the numbers from the client that issued them.
+    pub fn add_device_from_fdms(
+        &self,
+        device: DeviceId,
+        fdms: &dyn Fdms,
+    ) -> Result<LastNumbers, EngineError> {
+        let status = fdms::status(fdms, device)?;
+        if status.day != FdmsDay::Closed {
+            return Err(EngineError::DayOpenAtFdms);
+        }
+        let last = LastNumbers {
+            day_no: status.last_day_no,
+            global_no: status.last_global_no,
+        };
+        self.add_device(device, last)?;
+        Ok(last)
+    }
+
+    /// Saves what ZIMRA has on record for a device. The environment of a device
+    /// that was saved before can't change.
+    pub fn save_registration(&self, registration: &Registration) -> Result<(), EngineError> {
+        self.shared
+            .transact(|tx| Ok(tx.set_registration(registration)?))
+    }
+
+    /// The registration saved for a device.
+    pub fn registration(&self, device: DeviceId) -> Result<Option<Registration>, EngineError> {
+        self.shared.transact(|tx| Ok(tx.registration(device)?))
+    }
+
+    /// The device's latest certificate, if it has been registered.
+    pub fn certificate(&self, device: DeviceId) -> Result<Option<DeviceCertificate>, EngineError> {
+        let pem = self
+            .shared
+            .transact(|tx| Ok(tx.latest_certificate(device)?))?;
+        Ok(pem
+            .map(|pem| DeviceCertificate::from_pem(&pem))
+            .transpose()?)
     }
 
     /// Takes a device over and checks the records of its current day. A

@@ -10,7 +10,7 @@ use tela_fiscal_core::{FiscalDay, FiscalDayNo, ReceiptGlobalNo, sign};
 
 use crate::device::{Device, check_day};
 use crate::error::EngineError;
-use crate::fdms::{self, Fdms, FdmsDay, FdmsRequest, Refusal, Status};
+use crate::fdms::{self, Fdms, FdmsDay, FdmsRequest, FdmsStatus, Refusal};
 use crate::receipt::{ReceiptState, SavedReceipt};
 use crate::storage::{DayRow, DayState, QueueRow, StorageError};
 use crate::wire;
@@ -172,7 +172,7 @@ impl Device {
     }
 
     /// Saves what FDMS says about a day that is being closed.
-    fn closing(&self, day_no: FiscalDayNo, status: &Status) -> Result<Closing, EngineError> {
+    fn closing(&self, day_no: FiscalDayNo, status: &FdmsStatus) -> Result<Closing, EngineError> {
         if status.last_day_no != Some(day_no) {
             return Err(EngineError::UnreadableAnswer("GetStatus"));
         }

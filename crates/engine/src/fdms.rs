@@ -41,25 +41,35 @@ pub trait Fdms: Send + Sync {
     fn call(&self, request: &FdmsRequest<'_>) -> Result<FdmsAnswer, String>;
 }
 
-/// FDMS's own word on a device.
+/// FDMS's own word on a device (§4.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Status {
-    pub(crate) day: FdmsDay,
-    pub(crate) last_day_no: Option<FiscalDayNo>,
-    pub(crate) last_global_no: Option<ReceiptGlobalNo>,
-    pub(crate) closing_error: Option<String>,
+pub struct FdmsStatus {
+    /// The state of the last fiscal day.
+    pub day: FdmsDay,
+    /// Its number. `None` for a device that never opened one.
+    pub last_day_no: Option<FiscalDayNo>,
+    /// The last receipt's number. FDMS can report a lower one than it has after
+    /// a day was closed by hand.
+    pub last_global_no: Option<ReceiptGlobalNo>,
+    /// Why the last close failed, such as `CountersMismatch`.
+    pub closing_error: Option<String>,
     /// The answer as it came.
     pub(crate) body: String,
 }
 
+/// The state of a fiscal day at FDMS (§3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-pub(crate) enum FdmsDay {
+pub enum FdmsDay {
+    /// A new day can be opened.
     #[serde(rename = "FiscalDayClosed")]
     Closed,
+    /// It takes receipts.
     #[serde(rename = "FiscalDayOpened")]
     Opened,
+    /// FDMS is checking the close.
     #[serde(rename = "FiscalDayCloseInitiated")]
     CloseInitiated,
+    /// FDMS found a mistake in the close.
     #[serde(rename = "FiscalDayCloseFailed")]
     CloseFailed,
 }
@@ -162,7 +172,7 @@ pub(crate) fn opened_day(body: &str) -> Option<FiscalDayNo> {
 }
 
 /// Asks for the day's state and the last numbers.
-pub(crate) fn status(fdms: &dyn Fdms, device: DeviceId) -> Result<Status, EngineError> {
+pub(crate) fn status(fdms: &dyn Fdms, device: DeviceId) -> Result<FdmsStatus, EngineError> {
     let request = FdmsRequest {
         device,
         operation: "GetStatus",
@@ -171,7 +181,7 @@ pub(crate) fn status(fdms: &dyn Fdms, device: DeviceId) -> Result<Status, Engine
     let body = call(fdms, &request)??;
     let answer: StatusAnswer =
         serde_json::from_str(&body).map_err(|_| EngineError::UnreadableAnswer("GetStatus"))?;
-    Ok(Status {
+    Ok(FdmsStatus {
         day: answer.fiscal_day_status,
         // A new device has no last numbers. Some servers write that as 0.
         last_day_no: answer

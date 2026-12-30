@@ -5,6 +5,7 @@ use tela_fiscal_core::{
 };
 
 use crate::config::ConfigError;
+use crate::connection::CertificateError;
 use crate::storage::StorageError;
 
 /// Why the database could not be opened. Nothing was changed.
@@ -58,6 +59,16 @@ pub enum EngineError {
     /// The device was added before.
     #[error("device {0} is already in this database")]
     DeviceExists(DeviceId),
+    /// The device has no registration in this database.
+    #[error("device {0} was not registered from this database")]
+    NotRegistered(DeviceId),
+    /// FDMS's certificate for the device can't be used.
+    #[error(transparent)]
+    Certificate(#[from] CertificateError),
+    /// Only the client that issued a day's receipts can close it, so that has to
+    /// happen before Tela takes the device over.
+    #[error("FDMS has a fiscal day open for this device; close it first")]
+    DayOpenAtFdms,
     /// FDMS's config has not been saved.
     #[error("there is no FDMS config for this device yet")]
     NoConfig,

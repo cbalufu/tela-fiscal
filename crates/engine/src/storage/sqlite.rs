@@ -15,12 +15,18 @@ use super::{
     ConfigRow, DayRow, DayState, KeyRow, LockNo, QueueRow, ReceiptRow, Result, StartingPoint,
     Storage, StorageError, Transaction,
 };
+use crate::connection::{DeviceModel, Environment, Registration};
 use crate::error::OpenError;
 use crate::receipt::{IdempotencyKey, ReceiptState};
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    sql: include_str!("../../migrations/sqlite/0001-receipts.sql"),
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        sql: include_str!("../../migrations/sqlite/0001-receipts.sql"),
+    },
+    Migration {
+        sql: include_str!("../../migrations/sqlite/0002-registration.sql"),
+    },
+];
 
 /// How long to wait for another program that is reading or copying the file.
 const BUSY: Duration = Duration::from_secs(5);
@@ -376,6 +382,62 @@ impl Transaction for SqliteTransaction<'_> {
             starting_point,
         )?
         .ok_or_else(|| StorageError::unreadable("device"))
+    }
+
+    // A trigger refuses another environment.
+    fn set_registration(&mut self, registration: &Registration) -> Result<()> {
+        self.run(
+            "INSERT INTO registrations
+                    (device_id, environment, serial_no, model_name, model_version)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+                ON CONFLICT (device_id) DO UPDATE SET
+                    environment = excluded.environment, serial_no = excluded.serial_no,
+                    model_name = excluded.model_name, model_version = excluded.model_version",
+            params![
+                registration.device.get(),
+                registration.environment.as_str(),
+                registration.serial_no.as_str(),
+                registration.model.name(),
+                registration.model.version(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn registration(&mut self, device: DeviceId) -> Result<Option<Registration>> {
+        self.first(
+            "SELECT environment, serial_no, model_name, model_version FROM registrations
+                WHERE device_id = ?1",
+            [device.get()],
+            |row| {
+                let (name, version): (String, String) = (row.get(2)?, row.get(3)?);
+                Ok(Registration {
+                    device,
+                    environment: Environment::from_name(&row.get::<_, String>(0)?)
+                        .ok_or_else(|| StorageError::unreadable("environment"))?,
+                    serial_no: parsed(row, "serial_no")?,
+                    model: DeviceModel::new(&name, &version)
+                        .map_err(|_| StorageError::unreadable("device model"))?,
+                })
+            },
+        )
+    }
+
+    fn add_certificate(&mut self, device: DeviceId, pem: &str) -> Result<()> {
+        self.run(
+            "INSERT INTO certificates (device_id, pem) VALUES (?1, ?2)",
+            params![device.get(), pem],
+        )?;
+        Ok(())
+    }
+
+    fn latest_certificate(&mut self, device: DeviceId) -> Result<Option<String>> {
+        self.first(
+            "SELECT pem FROM certificates WHERE device_id = ?1
+                ORDER BY certificate_id DESC LIMIT 1",
+            [device.get()],
+            |row| Ok(row.get(0)?),
+        )
     }
 
     fn add_config(&mut self, device: DeviceId, response: &str) -> Result<()> {

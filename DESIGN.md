@@ -4,7 +4,7 @@
 
 *Tela* means "to pay tax" in Tonga.
 
-- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, sends them in order and closes days, tested against a fake FDMS. The real connection, with its certificate, is not built. None of this has been run against FDMS.
+- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, sends them in order and closes days, tested against a fake FDMS. The real connection, with registration, certificates and mutual TLS, is built and tested against a stand-in HTTPS server. None of this has been run against FDMS.
 - **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
 - **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
 
@@ -63,14 +63,14 @@ The command is `tela`. The same program is also installed as `tela-fiscal`; use 
 | Need | Suggestion |
 |---|---|
 | HTTP server | `axum` |
-| HTTP client and TLS | `reqwest` or `hyper` with `rustls` |
+| HTTP client and TLS | **Used:** `ureq` with `rustls` and `aws-lc-rs`. The engine makes one call at a time, so it needs no async runtime |
 | Storage, SQLite | `rusqlite` |
 | Storage, Postgres | `tokio-postgres` |
 | Storage, SQL Server | **OPEN:** `tiberius` or `mssql-tds`, see section 8.5 |
 | Storage, MySQL | `mysql_async` |
 | Decimals | `rust_decimal` |
 | Hashing and P-256 | `sha2`, `md-5`, `p256` |
-| CSR and certificates | `x509-cert` or `rcgen` |
+| CSR and certificates | **Used:** `x509-cert` |
 | Mobile bindings | `uniffi` |
 | Randomised tests | `proptest` |
 
@@ -175,7 +175,9 @@ A vector may only be added or changed with evidence of where it came from.
 - Production: `https://fdmsapi.zimra.co.zw`
 - `verifyTaxpayerInformation`, `registerDevice` and `getServerCertificate` need no client certificate. Treat the rest as needing mutual TLS with the device certificate.
 - Every request carries the device model name and version headers. The headers are `DeviceModelName` and `DeviceModelVersion`. §4 of the spec calls the second one `DeviceModelVersionNo`, which is wrong. Paths look like `POST /Device/v1/{deviceID}/SubmitReceipt` and `POST /Public/v1/{deviceID}/RegisterDevice`.
-- Calls time out after 30 seconds (§7.4).
+- Calls time out after 30 seconds (§7.4). Tela waits up to 60 for the whole answer.
+- FDMS's own certificate is checked against Mozilla's list of authorities, which is built into Tela. The list has to be kept up to date with releases.
+- FDMS accepts only the latest certificate it issued to a device, and answers 401 to an older one, although the TLS connection succeeds. The earlier client found this.
 
 ### 7.2 Two operating modes
 
@@ -292,7 +294,7 @@ A day that was closed by hand in ZIMRA's portal is marked closed here too, as lo
 
 ### 8.4 Clock
 
-If the clock has not passed the last receipt's date, date the new one a second after it. Block signing if that would put it more than 60 seconds ahead of the clock. `core` does this in `receipt_date`. Compare with server time whenever there is a response, and warn on large differences.
+If the clock has not passed the last receipt's date, date the new one a second after it. Block signing if that would put it more than 60 seconds ahead of the clock. `core` does this in `receipt_date`. `Connection::clock_difference` compares it with FDMS's `Date` header at each answer. The app has to warn on large differences.
 
 ### 8.5 Storage
 
@@ -323,7 +325,7 @@ Every database has to keep these rules. One shared set of tests checks them and 
 - Values always go in as bound parameters, never joined into the SQL text.
 - Each driver is a Cargo feature, and only `sqlite` is on by default. A till built with SQLite contains no code for the others.
 
-**Tela's tables:** `tela_info`, `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt. The request is the record: the date, taxes and payments are read back from it, not from copies in other columns.
+**Tela's tables:** `tela_info`, `registrations`, `certificates`, `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt. The request is the record: the date, taxes and payments are read back from it, not from copies in other columns.
 
 - SQLite uses a file of its own, in WAL mode with full sync.
 - On Postgres and SQL Server, the tables sit in a schema named `tela`, and can share a database with the app. MySQL has no separate schemas, so they get a database named `tela` on the same server. Tela never reads or changes anything outside it, and its login needs no rights there. Apps use the API and never write to Tela's tables.
@@ -402,9 +404,26 @@ pub trait Signer: Send + Sync {
 | Linux TPM 2.0, PKCS#11 | Later |
 | Apple Secure Enclave | Later |
 
-- Mutual TLS uses the same key, so the TLS layer must call the `Signer` too. `rustls` allows this.
+- Mutual TLS uses the same key, so the TLS layer calls the `Signer` too.
+- With an RSA key, Tela connects with TLS 1.2 only. TLS 1.3 wants PSS padding, but receipts need the older kind, so that is what a `Signer` makes. ECDSA works with both versions.
+- TLS and the CSR always use DER for ECDSA, whatever the answer to question 1.
 - The CSR is PKCS#10 in PEM. Its common name is `ZIMRA-<serial number>-<10-digit device ID>` (§4.2).
-- Start renewing a month before expiry with `issueCertificate`. An expired certificate stops submission.
+- Start renewing a month before expiry with `issueCertificate`, while no fiscal day is open. An expired certificate stops submission.
+- **A certificate is checked before it is saved:** it must be for this device and this key.
+
+### Registering
+
+1. `verifyTaxpayerInformation` shows who the device belongs to. It doesn't use up the activation key, so a wrong number is found here.
+2. The person confirms, and the signing key is made and saved.
+3. `registerDevice` sends the CSR. This uses up the activation key and ties the device to the signing key.
+4. The certificate is saved before anything else is done.
+5. The first call with it reads FDMS's last numbers, and Tela continues from there. The last day must be closed.
+
+If the answer in step 3 is lost, trying again with the same signing key is safe. If FDMS then says `DEV02`, it had registered the device, and the activation has to be reset in ZIMRA's portal.
+
+**The activation key** is only ever typed at a hidden prompt. It isn't accepted as a command option, because other programs can read those and shells save them. Tela doesn't store it, and it never appears in errors or debug output.
+
+**The software key** is a P-256 key in a PKCS#8 file, encrypted with a passphrase of at least 12 characters (scrypt and AES). Only its owner can read the file on Linux and macOS; on Windows it gets the folder's permissions. A service that starts by itself can't type a passphrase, so that needs another answer before the service is built.
 - **OPEN:** what to do when a key is lost with its hardware. "Reset Device Activation" in ZIMRA's portal should let the device register again with a new key. Not tested.
 
 ## 10. Local API
@@ -448,11 +467,14 @@ Errors have a stable `code`, a plain message, and the matching FDMS rule where t
 
 ### Command line
 
+`tela register`, `tela status` and `tela renew` are built, for the test environment only. The rest is planned.
+
 ```
 tela register
 tela open-day
 tela submit receipt.json
 tela status
+tela renew
 tela close-day
 tela support-export
 ```
@@ -503,12 +525,15 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 | 13 | When a receipt is sent again, does the answer repeat its validation errors? If not, a Red receipt whose first answer was lost looks accepted, and shows up only when the day won't close | Test environment |
 | 14 | What `receiptCounter` closes a day without receipts? The engine sends 0, following §9, which resets it to 0 | Test environment |
 | 15 | What can be done about receipts left in the queue when their day was closed by hand? FDMS refuses them with `RCPT01` | ZIMRA |
+| 16 | If the answer to `issueCertificate` is lost, does the old certificate still work? If not, the device is locked out until its activation is reset | Test environment |
+| 17 | Which TLS versions and ciphers does FDMS offer? Tela needs TLS 1.2 with ECDHE and AES-GCM or ChaCha20, or TLS 1.3, and FDMS must ask for the certificate during the handshake | Test environment |
+| 18 | Is the test environment's own certificate from an authority on Mozilla's list? | Test environment |
 
 ### Evidence so far
 
 None of this replaces running Tela itself against the test environment. "The earlier client" is the maintainer's own closed-source FDMS client, which has registered devices, sent receipts and closed days there. "zimra-fdms" is an MIT-licensed [TypeScript client](https://github.com/munashe-chivandire/zimra-fdms) whose README says it was checked against ZIMRA's test environment. We have not verified that claim.
 
-| # | Status | Evidence | What `core` does |
+| # | Status | Evidence | What Tela does |
 |---|---|---|---|
 | 1 | Open | The earlier client has only used RSA keys there. zimra-fdms reports that FDMS rejects raw signatures with RCPT020 and accepts DER | Sends DER. RSA avoids the question |
 | 2 | Open | The earlier client uses the written order, and a day with two currencies closed automatically. That day had one tax, so both orders give the same text. The sample in §13.3.1 follows type, then taxID or money type, then currency. zimra-fdms uses the written order and reports successful closes, but doesn't say whether any had two currencies | Follows the written order |
@@ -521,6 +546,8 @@ None of this replaces running Tela itself against the test environment. "The ear
 | 9 | Open | The earlier client rounds halves away from zero, once per tax, and FDMS accepted its receipts. The difference FDMS tolerates was not measured | Does the same, and expects line totals to match exactly |
 | 11 | Open | Only the two rules, which contradict each other here | Refuses it, following RCPT025 |
 | 12 | Open | The earlier client requires ten digits. ZIMRA's sample invoices print eight, nine and ten | Requires ten |
+| 17 | Likely fine | The earlier client connects with Go's TLS, which also refuses to be asked for a certificate after the handshake. Go accepts some older ciphers that Tela doesn't | Offers TLS 1.2 and 1.3 |
+| 18 | Likely yes | The earlier client connects with the system's list of authorities and no extra one | Uses Mozilla's list |
 
 Settle 1 and 2 first. A wrong answer to either means rejected receipts or days that won't close.
 
