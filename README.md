@@ -4,7 +4,7 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 
 *Tela* means "to pay tax" in Tonga.
 
-> **Not ready for use.** Tela has no connection to the real FDMS yet, and this code has only been run against a fake one. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
+> **Not ready for use.** Tela has not been run against the real FDMS yet, only against a fake one. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
 
 ## What works today
 
@@ -30,13 +30,22 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 - days are opened, closed and closed again if FDMS finds a fault
 - signing stops if FDMS has receipts that the database doesn't, as after restoring an old backup
 
-The app has to supply the connection to FDMS for now. `crates/fake-fdms` stands in for it in tests.
+It also has the connection to FDMS: registering a device, its certificate and renewal, and HTTPS in which the device's own key proves who is calling. `crates/fake-fdms` stands in for FDMS in tests, over real HTTPS.
+
+`crates/server` has the `tela` command, for ZIMRA's **test** system only:
+
+```
+cargo run -p tela-fiscal -- register --device 123 --serial SN-1 --model-name Server --model-version v1
+cargo run -p tela-fiscal -- status --device 123
+```
+
+It asks for the activation key without showing it. Never put the key in the command itself.
 
 [DESIGN.md](DESIGN.md) has the full plan and the open questions. [`vectors/`](vectors/README.md) has test data that any language can use, including which of ZIMRA's published samples are wrong and why.
 
 ## Build and test
 
-Needs Rust 1.89 or later, and a C compiler for the SQLite that is built in.
+Needs Rust 1.89 or later, and a C compiler for the SQLite and AWS-LC that are built in.
 
 ```
 cargo test

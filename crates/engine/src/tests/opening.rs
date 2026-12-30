@@ -4,13 +4,14 @@ use rusqlite::Connection;
 
 use super::support::*;
 use crate::storage::migrate::Migration;
-use crate::storage::sqlite::Sqlite;
+use crate::storage::sqlite::{MIGRATIONS, Sqlite};
 use crate::*;
 
-fn first_migration() -> Migration {
-    Migration {
-        sql: include_str!("../../migrations/sqlite/0001-receipts.sql"),
-    }
+/// The migrations that ship, and one more.
+fn shipped_and(sql: &'static str) -> Vec<Migration> {
+    let mut migrations = MIGRATIONS.to_vec();
+    migrations.push(Migration { sql });
+    migrations
 }
 
 /// A database with one open day and two receipts.
@@ -81,16 +82,11 @@ fn a_changed_or_newer_schema_is_refused() -> Result {
         Sqlite::open_with(&path, &changed),
         Err(OpenError::MigrationChanged(1))
     ));
-    let newer = [
-        first_migration(),
-        Migration {
-            sql: "CREATE TABLE new (id INTEGER);",
-        },
-    ];
+    let newer = shipped_and("CREATE TABLE new (id INTEGER);");
     Sqlite::open_with(&path, &newer)?;
     assert!(matches!(
         Sqlite::open(&path),
-        Err(OpenError::TooNew { found: 2, known: 1 })
+        Err(OpenError::TooNew { found: 3, known: 2 })
     ));
     Ok(())
 }
@@ -105,28 +101,24 @@ fn a_migration_keeps_receipts_and_makes_a_backup() -> Result {
     let (before, lock) = (receipts()?, locks()?);
 
     // Fails half way, so none of it stays.
-    let failing = Migration {
-        sql: "CREATE TABLE extra (id INTEGER); SELECT * FROM missing;",
-    };
-    assert!(Sqlite::open_with(&path, &[first_migration(), failing]).is_err());
+    let failing = shipped_and("CREATE TABLE extra (id INTEGER); SELECT * FROM missing;");
+    assert!(Sqlite::open_with(&path, &failing).is_err());
     // Changes a receipt, so it is undone.
-    let harmful = Migration {
-        sql: "DROP TRIGGER receipts_do_not_change;
-              UPDATE receipts SET request = '{}' WHERE global_no = 1;",
-    };
+    let harmful = shipped_and(
+        "DROP TRIGGER receipts_do_not_change;
+         UPDATE receipts SET request = '{}' WHERE global_no = 1;",
+    );
     assert!(matches!(
-        Sqlite::open_with(&path, &[first_migration(), harmful]),
-        Err(OpenError::ReceiptsChanged(2))
+        Sqlite::open_with(&path, &harmful),
+        Err(OpenError::ReceiptsChanged(3))
     ));
     assert_eq!((receipts()?, locks()?), (before.clone(), lock.clone()));
 
-    let good = Migration {
-        sql: "CREATE TABLE extra (id INTEGER);",
-    };
-    Sqlite::open_with(&path, &[first_migration(), good])?;
+    let good = shipped_and("CREATE TABLE extra (id INTEGER);");
+    Sqlite::open_with(&path, &good)?;
     assert_eq!(receipts()?, before);
     assert_ne!(locks()?, lock);
-    let backup = folder.path().join("tela.db.version-1.backup");
+    let backup = folder.path().join("tela.db.version-2.backup");
     assert_eq!(
         column(&backup, "SELECT request FROM receipts ORDER BY global_no")?,
         before

@@ -8,6 +8,8 @@
 //! Passing here says that Tela agrees with our reading of the spec. It doesn't
 //! show that FDMS agrees.
 
+pub mod https;
+
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

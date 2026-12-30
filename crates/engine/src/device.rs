@@ -12,7 +12,7 @@ use tela_fiscal_core::{
 use crate::config::DeviceConfig;
 use crate::engine::Shared;
 use crate::error::EngineError;
-use crate::fdms;
+use crate::fdms::{self, Fdms, FdmsRequest, FdmsStatus};
 use crate::receipt::{IdempotencyKey, NewReceipt, OpenedDay, ReceiptState, SavedReceipt};
 use crate::storage::{DayRow, DayState, LockNo, ReceiptRow, StorageError, Transaction};
 use crate::wire::{self, OriginalNumbers, ReadReceipt};
@@ -57,6 +57,11 @@ impl Device {
         self.id
     }
 
+    /// What signs for the device.
+    pub fn signer(&self) -> Arc<dyn Signer> {
+        Arc::clone(&self.signer)
+    }
+
     /// Saves a getConfig response, exactly as FDMS sent it. The next fiscal day
     /// uses it.
     pub fn save_config(&self, response: &str) -> Result<DeviceConfig, EngineError> {
@@ -74,6 +79,22 @@ impl Device {
             Ok(())
         })?;
         Ok(config)
+    }
+
+    /// Asks FDMS for the device's config and saves it. Do this before each new
+    /// fiscal day (§9), and after renewing the certificate.
+    pub fn refresh_config(&self, fdms: &dyn Fdms) -> Result<DeviceConfig, EngineError> {
+        let request = FdmsRequest {
+            device: self.id,
+            operation: "GetConfig",
+            body: None,
+        };
+        self.save_config(&fdms::call(fdms, &request)??)
+    }
+
+    /// Asks FDMS where the device stands. Changes nothing.
+    pub fn fdms_status(&self, fdms: &dyn Fdms) -> Result<FdmsStatus, EngineError> {
+        fdms::status(fdms, self.id)
     }
 
     /// Opens a fiscal day. It works without a connection: the message to FDMS

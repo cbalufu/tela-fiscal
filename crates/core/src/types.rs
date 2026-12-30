@@ -356,6 +356,14 @@ text!(
     200,
     "1 to 200 characters"
 );
+text!(
+    /// The fiscal serial number that ZIMRA has for the device (§4.1). It isn't
+    /// always the one printed on the machine.
+    SerialNo,
+    "device serial number",
+    20,
+    "1 to 20 characters"
+);
 
 macro_rules! digit_text {
     ($(#[$doc:meta])* $name:ident, $what:literal, $lengths:pat, $expected:literal) => {
@@ -591,7 +599,7 @@ impl LocalDateTime {
     }
 
     /// Whole seconds from `earlier` to this time.
-    pub(crate) fn seconds_since(self, earlier: Self) -> i64 {
+    pub fn seconds_since(self, earlier: Self) -> i64 {
         self.0.signed_duration_since(earlier.0).num_seconds()
     }
 }

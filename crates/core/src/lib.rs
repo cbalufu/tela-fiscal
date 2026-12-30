@@ -32,10 +32,10 @@ pub use receipt::{
 };
 pub use signature::{
     DeviceSignature, EcdsaSignature, KeyAlgorithm, KeyProtection, RsaSignature, SignError, Signed,
-    Signer, sign,
+    Signer, sign, sign_checked,
 };
 pub use types::{
     BuyerName, BuyerTin, Cents, Currency, DeviceId, FiscalDayNo, FiscalHash, HsCode, InvalidValue,
     InvoiceNo, LineName, LocalDate, LocalDateTime, MoneyType, ReceiptCounter, ReceiptGlobalNo,
-    ReceiptType, TaxCode, TaxId, TaxPercent,
+    ReceiptType, SerialNo, TaxCode, TaxId, TaxPercent,
 };

@@ -2,6 +2,7 @@
 
 #![allow(clippy::arithmetic_side_effects)]
 
+mod connecting;
 mod crash;
 mod opening;
 mod receipts;

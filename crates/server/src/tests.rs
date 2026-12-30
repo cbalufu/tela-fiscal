@@ -1,0 +1,200 @@
+//! The commands, against a stand-in for FDMS and a person who types.
+
+use std::collections::VecDeque;
+use std::error::Error;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use fake_fdms::FakeFdms;
+use fake_fdms::https::{Device, HttpsFdms, TLS12, TLS13, Trouble};
+use tela_fiscal_engine::Server;
+use tela_fiscal_engine::core::DeviceId;
+use zeroize::Zeroizing;
+
+use crate::commands::run;
+use crate::terminal::Person;
+
+type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
+
+const KEY: &str = "12AXC178";
+const PASSPHRASE: &str = "correct horse battery";
+const CONFIG: &str = r#"{
+    "taxPayerTIN": "1234567890", "vatNumber": "123456789", "deviceOperatingMode": "Online",
+    "taxPayerDayMaxHrs": 24, "qrUrl": "https://example.com", "certificateValidTill": "2036-06-30",
+    "applicableTaxes": [{"taxID": 3, "taxPercent": 15.5, "validFrom": "2023-01-01T00:00:00"}]
+}"#;
+
+/// Answers questions in order, and remembers what was on the screen.
+#[derive(Default)]
+struct Typist {
+    answers: VecDeque<String>,
+    screen: String,
+}
+
+impl Person for Typist {
+    fn tell(&mut self, text: &str) {
+        self.screen.push_str(text);
+    }
+
+    fn ask_secret(&mut self, question: &str) -> io::Result<Zeroizing<String>> {
+        self.ask(question).map(Zeroizing::new)
+    }
+
+    fn ask(&mut self, question: &str) -> io::Result<String> {
+        self.screen.push_str(question);
+        self.answers
+            .pop_front()
+            .ok_or_else(|| io::Error::other(format!("not expected: {question}")))
+    }
+}
+
+struct Rig {
+    fdms: HttpsFdms,
+    folder: PathBuf,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl Rig {
+    fn new() -> Result<Self> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let no = NEXT.fetch_add(1, Ordering::Relaxed);
+        let id = DeviceId::new(321)?;
+        let device = Device {
+            id,
+            serial_no: "SN-1".to_owned(),
+            activation_key: KEY.to_owned(),
+            config: CONFIG.to_owned(),
+        };
+        let fake = Arc::new(FakeFdms::new(id, None));
+        Ok(Self {
+            fdms: HttpsFdms::start(fake, device, &[&TLS13, &TLS12])?,
+            folder: std::env::temp_dir().join(format!("tela-cli-{}-{no}", std::process::id())),
+        })
+    }
+
+    /// Runs a command, typing these answers. Returns the screen, with the error
+    /// at the end if there was one.
+    fn run(&self, command: &str, answers: &[&str]) -> Result<(bool, String)> {
+        self.run_in(self.folder.to_str().ok_or("bad path")?, command, answers)
+    }
+
+    fn run_in(&self, folder: &str, command: &str, answers: &[&str]) -> Result<(bool, String)> {
+        let mut arguments: Vec<String> = command.split(' ').map(str::to_owned).collect();
+        arguments.extend(["--folder".to_owned(), folder.to_owned()]);
+        let server = Server::stand_in(self.fdms.address(), self.fdms.root()).ok_or("no server")?;
+        let mut typist = Typist {
+            answers: answers.iter().map(|&answer| answer.to_owned()).collect(),
+            ..Typist::default()
+        };
+        let result = run(&arguments, &mut typist, &|_| server.clone());
+        if let Err(error) = &result {
+            typist.screen.push_str(&error.to_string());
+        }
+        assert!(!typist.screen.contains(KEY), "{}", typist.screen);
+        assert!(!typist.screen.contains(PASSPHRASE), "{}", typist.screen);
+        Ok((result.is_ok(), typist.screen))
+    }
+}
+
+const REGISTER: &str = "register --device 321 --serial SN-1 --model-name Server --model-version v1";
+
+#[test]
+fn a_device_is_registered_then_renewed() -> Result {
+    let rig = Rig::new()?;
+    let (ok, screen) = rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?;
+    assert!(ok, "{screen}");
+    assert!(screen.contains("Example Traders"), "{screen}");
+    assert!(screen.contains("TEST system as device 321"), "{screen}");
+    // Nothing secret is left lying around.
+    for file in std::fs::read_dir(&rig.folder)? {
+        let bytes = std::fs::read(file?.path())?;
+        for secret in [KEY, PASSPHRASE, "BEGIN PRIVATE KEY"] {
+            let found = bytes
+                .windows(secret.len())
+                .any(|part| part == secret.as_bytes());
+            assert!(!found);
+        }
+    }
+
+    let (ok, screen) = rig.run("renew --device 321", &[PASSPHRASE])?;
+    assert!(ok && screen.contains("Renewed"), "{screen}");
+    let (ok, screen) = rig.run("status --device 321", &[PASSPHRASE])?;
+    assert!(ok && screen.contains("none yet (closed)"), "{screen}");
+    let (ok, _) = rig.run("status --device 321", &["not the passphrase"])?;
+    assert!(!ok);
+    // Registering again only finishes what is there.
+    let (ok, screen) = rig.run(REGISTER, &[PASSPHRASE])?;
+    assert!(ok, "{screen}");
+    Ok(())
+}
+
+#[test]
+fn a_device_registered_elsewhere_since_can_be_registered_again() -> Result {
+    let rig = Rig::new()?;
+    let answers = [KEY, "yes", PASSPHRASE, PASSPHRASE];
+    assert!(rig.run(REGISTER, &answers)?.0);
+    // Someone registers it from another folder.
+    rig.fdms.reset_activation();
+    let elsewhere = rig.folder.join("elsewhere");
+    let elsewhere = elsewhere.to_str().ok_or("bad path")?;
+    assert!(rig.run_in(elsewhere, REGISTER, &answers)?.0);
+
+    let (ok, screen) = rig.run("status --device 321", &[PASSPHRASE])?;
+    assert!(!ok && screen.contains("only takes the latest"), "{screen}");
+    rig.fdms.reset_activation();
+    let (ok, screen) = rig.run(REGISTER, &[PASSPHRASE, KEY, "yes"])?;
+    assert!(ok, "{screen}");
+    Ok(())
+}
+
+#[test]
+fn saying_no_uses_nothing_up() -> Result {
+    let rig = Rig::new()?;
+    let (ok, screen) = rig.run(REGISTER, &[KEY, "no"])?;
+    assert!(!ok && screen.contains("was not used"), "{screen}");
+    let used = rig
+        .fdms
+        .seen()
+        .iter()
+        .any(|seen| seen.line.ends_with("RegisterDevice"));
+    assert!(!used);
+    Ok(())
+}
+
+#[test]
+fn a_lost_answer_keeps_the_key_file() -> Result {
+    let rig = Rig::new()?;
+    rig.fdms.trouble(Trouble::AnswerLost);
+    let (ok, _) = rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?;
+    assert!(!ok);
+    let (ok, screen) = rig.run(REGISTER, &[KEY])?;
+    assert!(
+        !ok && screen.contains("Reset Device Activation"),
+        "{screen}"
+    );
+    rig.fdms.reset_activation();
+    let (ok, screen) = rig.run(REGISTER, &[KEY, "yes", PASSPHRASE])?;
+    assert!(ok, "{screen}");
+    Ok(())
+}
+
+#[test]
+fn a_key_in_the_command_is_refused_before_anything_is_sent() -> Result {
+    let rig = Rig::new()?;
+    for option in ["--activation-key 12AXC178", "--activation-key=12AXC178"] {
+        let (ok, screen) = rig.run(&format!("{REGISTER} {option}"), &[])?;
+        assert!(!ok && screen.contains("never put a key"), "{screen}");
+    }
+    // Misplaced ones aren't repeated either, which `run` checks.
+    assert!(!rig.run(&format!("{REGISTER} {KEY}"), &[])?.0);
+    assert!(!rig.run(KEY, &[])?.0);
+    assert!(rig.fdms.seen().is_empty());
+    Ok(())
+}

@@ -12,6 +12,7 @@ use tela_fiscal_core::{
     ReceiptGlobalNo,
 };
 
+use crate::connection::Registration;
 use crate::receipt::{IdempotencyKey, ReceiptState};
 
 pub(crate) mod migrate;
@@ -146,6 +147,12 @@ pub(crate) trait Transaction {
     /// transaction.
     fn holds_lock(&mut self, device: DeviceId, lock: LockNo) -> Result<bool>;
     fn starting_point(&mut self, device: DeviceId) -> Result<StartingPoint>;
+
+    /// Adds or updates how a device is registered.
+    fn set_registration(&mut self, registration: &Registration) -> Result<()>;
+    fn registration(&mut self, device: DeviceId) -> Result<Option<Registration>>;
+    fn add_certificate(&mut self, device: DeviceId, pem: &str) -> Result<()>;
+    fn latest_certificate(&mut self, device: DeviceId) -> Result<Option<String>>;
 
     fn add_config(&mut self, device: DeviceId, response: &str) -> Result<()>;
     fn latest_config(&mut self, device: DeviceId) -> Result<Option<ConfigRow>>;

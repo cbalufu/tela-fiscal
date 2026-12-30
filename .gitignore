@@ -1,1 +1,4 @@
 /target
+# What the tela command keeps: keys and records.
+/tela-data
+*.key

@@ -16,14 +16,22 @@ default = ["sqlite"]
 sqlite = ["dep:rusqlite"]
 
 [dependencies]
+der = { version = "0.8.3", features = ["alloc", "oid", "pem"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "pem", "getrandom", "alloc"] }
+pkcs8 = { version = "0.11.0", features = ["encryption", "getrandom", "pem"] }
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"], optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 sha2 = "0.11.3"
 tela-fiscal-core = { path = "../core" }
 thiserror = "2.0.27"
+ureq = { version = "3.6.1", default-features = false }
+webpki-roots = "1.0.12"
+x509-cert = "0.3.2"
+zeroize = "1.9.2"
 
 [dev-dependencies]
 fake-fdms = { path = "../fake-fdms" }
 getrandom = { version = "0.4.4", features = ["sys_rng"] }
-p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }
+rsa = { version = "0.10.0", default-features = false, features = ["encoding", "pkcs1v15"] }
