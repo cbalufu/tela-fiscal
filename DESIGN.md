@@ -467,7 +467,7 @@ Errors have a stable `code`, a plain message, and the matching FDMS rule where t
 
 ### Command line
 
-`tela register`, `tela status` and `tela renew` are built, for the test environment only. The rest is planned.
+`tela register`, `tela status`, `tela renew` and `tela test-day` are built, for the test environment only. `test-day` does everything milestone 3 asks for in one go, and carries on with the same day if it is interrupted. With `--second-currency` it also settles question 2. The rest is planned.
 
 ```
 tela register
@@ -475,6 +475,7 @@ tela open-day
 tela submit receipt.json
 tela status
 tela renew
+tela test-day
 tela close-day
 tela support-export
 ```

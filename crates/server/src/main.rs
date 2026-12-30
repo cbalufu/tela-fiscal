@@ -1,10 +1,11 @@
 //! `tela`: Tela's command line.
 //!
 //! For now it registers a device with ZIMRA's **test** system, renews its
-//! certificate and shows where it stands. It can't reach production.
+//! certificate, shows where it stands and runs a whole test day. It can't reach production.
 
 mod commands;
 mod terminal;
+mod test_day;
 #[cfg(test)]
 mod tests;
 
