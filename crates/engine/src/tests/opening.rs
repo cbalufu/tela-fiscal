@@ -183,7 +183,7 @@ fn the_database_itself_refuses_to_break_the_rules() -> Result {
     let copy = |changes: &str| {
         format!(
             "INSERT INTO receipts SELECT device_id, {changes}, original_global_no, total_cents,
-                hash, qr_url, request, 'queued' FROM receipts WHERE global_no = 2"
+                hash, qr_url, request, 'queued', NULL FROM receipts WHERE global_no = 2"
         )
     };
     for (sql, expected) in [
@@ -199,7 +199,8 @@ fn the_database_itself_refuses_to_break_the_rules() -> Result {
         ("UPDATE receipts SET state = 'lost'".to_owned(), "CHECK"),
         ("DELETE FROM receipts".to_owned(), "cannot be deleted"),
         (
-            "INSERT INTO fiscal_days SELECT device_id, 2, opened_at, config_id, 'opened', ''
+            "INSERT INTO fiscal_days (device_id, day_no, opened_at, config_id, state, open_request)
+                SELECT device_id, 2, opened_at, config_id, 'opened', ''
                 FROM fiscal_days"
                 .to_owned(),
             "UNIQUE",

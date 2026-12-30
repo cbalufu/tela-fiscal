@@ -36,6 +36,18 @@ impl TaxCounter {
         }
     }
 
+    /// The name used in requests to FDMS.
+    pub const fn fdms_name(self) -> &'static str {
+        match self {
+            Self::SaleByTax => "SaleByTax",
+            Self::SaleTaxByTax => "SaleTaxByTax",
+            Self::CreditNoteByTax => "CreditNoteByTax",
+            Self::CreditNoteTaxByTax => "CreditNoteTaxByTax",
+            Self::DebitNoteByTax => "DebitNoteByTax",
+            Self::DebitNoteTaxByTax => "DebitNoteTaxByTax",
+        }
+    }
+
     /// The counters a receipt changes: its sales, then its tax.
     const fn pair(receipt_type: ReceiptType) -> (Self, Self) {
         match receipt_type {

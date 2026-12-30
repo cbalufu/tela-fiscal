@@ -1,0 +1,18 @@
+[package]
+name = "fake-fdms"
+version = "0.0.0"
+description = "A stand-in for ZIMRA's FDMS, for Tela's tests. Not a certified or complete copy."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+tela-fiscal-core = { path = "../core" }

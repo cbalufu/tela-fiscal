@@ -1,7 +1,7 @@
 //! Opening days and issuing receipts for one device.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tela_fiscal_core::{
     Cents, ChainLink, CounterKey, DayCounters, DeviceId, FiscalDayNo, LocalDateTime, OpenDay,
@@ -12,16 +12,20 @@ use tela_fiscal_core::{
 use crate::config::DeviceConfig;
 use crate::engine::Shared;
 use crate::error::EngineError;
+use crate::fdms;
 use crate::receipt::{IdempotencyKey, NewReceipt, OpenedDay, ReceiptState, SavedReceipt};
 use crate::storage::{DayRow, DayState, LockNo, ReceiptRow, StorageError, Transaction};
 use crate::wire::{self, OriginalNumbers, ReadReceipt};
 
 /// A fiscal device that this engine has taken over.
 pub struct Device {
-    shared: Arc<Shared>,
-    id: DeviceId,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) id: DeviceId,
     lock: LockNo,
-    signer: Arc<dyn Signer>,
+    pub(crate) signer: Arc<dyn Signer>,
+    /// Held while talking to FDMS, so that messages go one at a time. True once
+    /// FDMS's numbers have been compared with this database's.
+    pub(crate) talking: Mutex<bool>,
 }
 
 impl Device {
@@ -44,6 +48,7 @@ impl Device {
             id,
             lock,
             signer,
+            talking: Mutex::new(false),
         })
     }
 
@@ -75,6 +80,7 @@ impl Device {
     /// waits in the queue, ahead of the day's receipts.
     pub fn open_day(&self) -> Result<OpenedDay, EngineError> {
         self.transact(|tx| {
+            self.not_blocked(tx)?;
             let latest = tx.latest_day(self.id)?;
             if latest.is_some_and(|day| day.state != DayState::Closed) {
                 return Err(EngineError::DayAlreadyOpen);
@@ -143,10 +149,14 @@ impl Device {
 
     /// Checks, numbers and signs a receipt. The caller saves it.
     fn issue(&self, tx: &mut dyn Transaction, new: &NewReceipt) -> Result<ReceiptRow, EngineError> {
+        self.not_blocked(tx)?;
         let day = tx
             .latest_day(self.id)?
-            .filter(|day| day.state == DayState::Opened)
+            .filter(|day| day.state != DayState::Closed)
             .ok_or(EngineError::NoOpenDay)?;
+        if !day.state.takes_receipts() {
+            return Err(EngineError::DayClosing);
+        }
         let latest = tx.latest_config(self.id)?.ok_or(EngineError::NoConfig)?;
         let latest = DeviceConfig::from_response(&latest.response)?;
         let config = tx.config(self.id, day.config_id)?;
@@ -227,7 +237,15 @@ impl Device {
             ),
             request,
             state: ReceiptState::Queued,
+            response: None,
         })
+    }
+
+    pub(crate) fn not_blocked(&self, tx: &mut dyn Transaction) -> Result<(), EngineError> {
+        match tx.blocked(self.id)? {
+            Some(why) => Err(EngineError::Blocked(why)),
+            None => Ok(()),
+        }
     }
 
     /// The date to use now, if the certificate is still valid then.
@@ -285,7 +303,7 @@ impl Device {
 
     /// What to tell the app about a saved receipt. A new one and a repeated one
     /// both come through here, so they can't differ.
-    fn saved(&self, row: &ReceiptRow) -> Result<SavedReceipt, EngineError> {
+    pub(crate) fn saved(&self, row: &ReceiptRow) -> Result<SavedReceipt, EngineError> {
         let ReadReceipt {
             fields, signature, ..
         } = self.read(row, ChainLink::FirstOfDay)?;
@@ -301,11 +319,19 @@ impl Device {
             hash: row.hash,
             qr_url: row.qr_url.clone(),
             verification_code: VerificationCode::of(&signature),
+            fdms: match (row.state, &row.response) {
+                (ReceiptState::Accepted | ReceiptState::AcceptedWithErrors, Some(response)) => {
+                    let answer = fdms::acknowledgement(response)
+                        .ok_or_else(|| StorageError::unreadable("answer from FDMS"))?;
+                    Some(answer)
+                }
+                _ => None,
+            },
         })
     }
 
     /// Does `work` in one transaction, if the device is still this engine's.
-    fn transact<T>(
+    pub(crate) fn transact<T>(
         &self,
         work: impl FnOnce(&mut dyn Transaction) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
@@ -373,12 +399,13 @@ fn named(counters: &DayCounters) -> BTreeMap<String, Cents> {
 }
 
 /// Recomputes a day's chain and totals from the saved requests, and compares
-/// them with what was saved beside them.
-fn check_day(
+/// them with what was saved beside them. Returns the totals and the last
+/// receipt's counter.
+pub(crate) fn check_day(
     tx: &mut dyn Transaction,
     device: DeviceId,
     day_no: FiscalDayNo,
-) -> Result<(), EngineError> {
+) -> Result<(DayCounters, Option<ReceiptCounter>), EngineError> {
     let mut previous: Option<ReceiptRow> = None;
     let mut counters = DayCounters::new();
     for row in tx.day_receipts(device, day_no)? {
@@ -406,7 +433,7 @@ fn check_day(
         count(&mut counters, &receipt)?;
         previous = Some(row);
     }
-    if let Some(last) = previous {
+    if let Some(last) = &previous {
         let mut saved = tx.counters(device, day_no)?;
         saved.retain(|_, value| *value != Cents::ZERO);
         if saved != named(&counters) {
@@ -416,5 +443,5 @@ fn check_day(
             });
         }
     }
-    Ok(())
+    Ok((counters, previous.map(|last| last.counter)))
 }

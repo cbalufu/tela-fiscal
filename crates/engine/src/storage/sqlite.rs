@@ -12,8 +12,8 @@ use tela_fiscal_core::{Cents, DeviceId, FiscalDayNo, InvoiceNo, ReceiptCounter, 
 
 use super::migrate::{Migration, pending};
 use super::{
-    ConfigRow, DayRow, DayState, KeyRow, LockNo, ReceiptRow, Result, StartingPoint, Storage,
-    StorageError, Transaction,
+    ConfigRow, DayRow, DayState, KeyRow, LockNo, QueueRow, ReceiptRow, Result, StartingPoint,
+    Storage, StorageError, Transaction,
 };
 use crate::error::OpenError;
 use crate::receipt::{IdempotencyKey, ReceiptState};
@@ -274,8 +274,16 @@ fn numbered<T, E>(
     new(row.get(column)?).map_err(|_| StorageError::unreadable(column))
 }
 
+fn starting_point(row: &Row<'_>) -> Result<StartingPoint> {
+    // 0 is the one number these types refuse, and it means none.
+    Ok(StartingPoint {
+        last_day_no: FiscalDayNo::new(row.get(0)?).ok(),
+        last_global_no: ReceiptGlobalNo::new(row.get(1)?).ok(),
+    })
+}
+
 const RECEIPT: &str = "SELECT global_no, day_no, receipt_counter, invoice_no, original_global_no,
-    total_cents, hash, qr_url, request, state FROM receipts";
+    total_cents, hash, qr_url, request, state, response FROM receipts";
 
 fn receipt_row(row: &Row<'_>) -> Result<ReceiptRow> {
     let original: Option<u32> = row.get("original_global_no")?;
@@ -294,6 +302,7 @@ fn receipt_row(row: &Row<'_>) -> Result<ReceiptRow> {
         request: row.get("request")?,
         state: ReceiptState::from_name(&row.get::<_, String>("state")?)
             .ok_or_else(|| StorageError::unreadable("receipt state"))?,
+        response: row.get("response")?,
     })
 }
 
@@ -308,6 +317,14 @@ impl SqliteTransaction<'_> {
         let mut statement = self.0.prepare(sql)?;
         let mut rows = statement.query(params)?;
         rows.next()?.map(read).transpose()
+    }
+
+    /// Changes exactly one row, or fails.
+    fn change(&self, sql: &str, params: impl rusqlite::Params) -> Result<()> {
+        match self.run(sql, params)? {
+            1 => Ok(()),
+            _ => Err(StorageError::unreadable("row to change")),
+        }
     }
 
     fn run(&self, sql: &str, params: impl rusqlite::Params) -> Result<usize> {
@@ -356,13 +373,7 @@ impl Transaction for SqliteTransaction<'_> {
         self.first(
             "SELECT last_day_no, last_global_no FROM devices WHERE device_id = ?1",
             [device.get()],
-            |row| {
-                // 0 is the one number these types refuse, and it means none.
-                Ok(StartingPoint {
-                    last_day_no: FiscalDayNo::new(row.get(0)?).ok(),
-                    last_global_no: ReceiptGlobalNo::new(row.get(1)?).ok(),
-                })
-            },
+            starting_point,
         )?
         .ok_or_else(|| StorageError::unreadable("device"))
     }
@@ -560,6 +571,130 @@ impl Transaction for SqliteTransaction<'_> {
             Ok((row.get(0)?, Cents::new(row.get(1)?)))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn queue_head(&mut self, device: DeviceId) -> Result<Option<QueueRow>> {
+        self.first(
+            "SELECT day_no, global_no FROM queue WHERE device_id = ?1 ORDER BY position LIMIT 1",
+            [device.get()],
+            |row| {
+                let global_no: Option<u32> = row.get("global_no")?;
+                Ok(QueueRow {
+                    day_no: numbered(row, "day_no", FiscalDayNo::new)?,
+                    global_no: global_no
+                        .map(ReceiptGlobalNo::new)
+                        .transpose()
+                        .map_err(|_| StorageError::unreadable("global_no"))?,
+                })
+            },
+        )
+    }
+
+    fn open_request(&mut self, device: DeviceId, day: FiscalDayNo) -> Result<String> {
+        self.first(
+            "SELECT open_request FROM fiscal_days WHERE device_id = ?1 AND day_no = ?2",
+            params![device.get(), day.get()],
+            |row| Ok(row.get(0)?),
+        )?
+        .ok_or_else(|| StorageError::unreadable("openDay request"))
+    }
+
+    fn mark_sent(&mut self, device: DeviceId, item: &QueueRow) -> Result<()> {
+        match item.global_no {
+            Some(no) => self.change(
+                "UPDATE receipts SET state = 'sending' WHERE device_id = ?1 AND global_no = ?2",
+                params![device.get(), no.get()],
+            ),
+            None => self.change(
+                "UPDATE fiscal_days SET open_sent = 1 WHERE device_id = ?1 AND day_no = ?2",
+                params![device.get(), item.day_no.get()],
+            ),
+        }
+    }
+
+    fn remove_from_queue(&mut self, device: DeviceId, item: &QueueRow) -> Result<()> {
+        self.change(
+            "DELETE FROM queue WHERE device_id = ?1 AND day_no = ?2 AND global_no IS ?3",
+            params![
+                device.get(),
+                item.day_no.get(),
+                item.global_no.map(ReceiptGlobalNo::get)
+            ],
+        )
+    }
+
+    fn set_receipt_state(
+        &mut self,
+        device: DeviceId,
+        no: ReceiptGlobalNo,
+        state: ReceiptState,
+        response: &str,
+    ) -> Result<()> {
+        self.change(
+            "UPDATE receipts SET state = ?3, response = ?4 WHERE device_id = ?1 AND global_no = ?2",
+            params![device.get(), no.get(), state.as_str(), response],
+        )
+    }
+
+    fn last_sent(&mut self, device: DeviceId) -> Result<StartingPoint> {
+        self.first(
+            "SELECT
+                COALESCE((SELECT MAX(day_no) FROM fiscal_days
+                    WHERE device_id = ?1 AND open_sent = 1), last_day_no),
+                COALESCE((SELECT MAX(global_no) FROM receipts
+                    WHERE device_id = ?1 AND state <> 'queued'), last_global_no)
+                FROM devices WHERE device_id = ?1",
+            [device.get()],
+            starting_point,
+        )?
+        .ok_or_else(|| StorageError::unreadable("device"))
+    }
+
+    fn start_close(&mut self, device: DeviceId, day: FiscalDayNo, request: &str) -> Result<()> {
+        self.change(
+            "UPDATE fiscal_days SET state = 'close_initiated', close_request = ?3
+                WHERE device_id = ?1 AND day_no = ?2 AND state IN ('opened', 'close_failed')",
+            params![device.get(), day.get(), request],
+        )
+    }
+
+    fn close_request(&mut self, device: DeviceId, day: FiscalDayNo) -> Result<String> {
+        self.first(
+            "SELECT close_request FROM fiscal_days WHERE device_id = ?1 AND day_no = ?2",
+            params![device.get(), day.get()],
+            |row| Ok(row.get(0)?),
+        )?
+        .ok_or_else(|| StorageError::unreadable("closeDay request"))
+    }
+
+    fn set_day_state(
+        &mut self,
+        device: DeviceId,
+        day: FiscalDayNo,
+        state: DayState,
+        response: &str,
+    ) -> Result<()> {
+        self.change(
+            "UPDATE fiscal_days SET state = ?3, close_response = ?4
+                WHERE device_id = ?1 AND day_no = ?2 AND state <> 'closed'",
+            params![device.get(), day.get(), state.as_str(), response],
+        )
+    }
+
+    fn blocked(&mut self, device: DeviceId) -> Result<Option<String>> {
+        self.first(
+            "SELECT blocked FROM devices WHERE device_id = ?1",
+            [device.get()],
+            |row| Ok(row.get(0)?),
+        )
+        .map(Option::flatten)
+    }
+
+    fn set_blocked(&mut self, device: DeviceId, why: Option<&str>) -> Result<()> {
+        self.change(
+            "UPDATE devices SET blocked = ?2 WHERE device_id = ?1",
+            params![device.get(), why],
+        )
     }
 
     fn commit(self: Box<Self>) -> Result<()> {

@@ -65,6 +65,20 @@ pub(crate) enum DayState {
 }
 
 impl DayState {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Opened => "opened",
+            Self::CloseInitiated => "close_initiated",
+            Self::CloseFailed => "close_failed",
+            Self::Closed => "closed",
+        }
+    }
+
+    /// Whether receipts can be issued. FDMS takes them after a failed close.
+    pub(crate) const fn takes_receipts(self) -> bool {
+        matches!(self, Self::Opened | Self::CloseFailed)
+    }
+
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         Some(match name {
             "opened" => Self::Opened,
@@ -98,6 +112,14 @@ pub(crate) struct ReceiptRow {
     pub(crate) qr_url: String,
     pub(crate) request: String,
     pub(crate) state: ReceiptState,
+    pub(crate) response: Option<String>,
+}
+
+/// One message waiting to be sent: a receipt, or the opening of its day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct QueueRow {
+    pub(crate) day_no: FiscalDayNo,
+    pub(crate) global_no: Option<ReceiptGlobalNo>,
 }
 
 /// Which receipt an idempotency key belongs to.
@@ -153,6 +175,37 @@ pub(crate) trait Transaction {
     fn notes_total(&mut self, device: DeviceId, original: ReceiptGlobalNo) -> Result<Cents>;
     /// The running totals of a day.
     fn counters(&mut self, device: DeviceId, day: FiscalDayNo) -> Result<BTreeMap<String, Cents>>;
+
+    /// The next message to send.
+    fn queue_head(&mut self, device: DeviceId) -> Result<Option<QueueRow>>;
+    fn open_request(&mut self, device: DeviceId, day: FiscalDayNo) -> Result<String>;
+    /// Notes that a message is about to be sent.
+    fn mark_sent(&mut self, device: DeviceId, item: &QueueRow) -> Result<()>;
+    /// Takes a message that FDMS has accepted off the queue.
+    fn remove_from_queue(&mut self, device: DeviceId, item: &QueueRow) -> Result<()>;
+    fn set_receipt_state(
+        &mut self,
+        device: DeviceId,
+        no: ReceiptGlobalNo,
+        state: ReceiptState,
+        response: &str,
+    ) -> Result<()>;
+    /// The highest numbers that FDMS could have from this database.
+    fn last_sent(&mut self, device: DeviceId) -> Result<StartingPoint>;
+
+    /// Saves a closeDay request and stops the day from taking receipts.
+    fn start_close(&mut self, device: DeviceId, day: FiscalDayNo, request: &str) -> Result<()>;
+    fn close_request(&mut self, device: DeviceId, day: FiscalDayNo) -> Result<String>;
+    fn set_day_state(
+        &mut self,
+        device: DeviceId,
+        day: FiscalDayNo,
+        state: DayState,
+        response: &str,
+    ) -> Result<()>;
+
+    fn blocked(&mut self, device: DeviceId) -> Result<Option<String>>;
+    fn set_blocked(&mut self, device: DeviceId, why: Option<&str>) -> Result<()>;
 
     /// Saves everything. Once this returns, a power cut can't undo it.
     fn commit(self: Box<Self>) -> Result<()>;

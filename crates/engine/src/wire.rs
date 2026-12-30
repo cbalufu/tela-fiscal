@@ -9,9 +9,9 @@ use core::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tela_fiscal_core::{
-    ChainLink, CheckedReceipt, DeviceId, DeviceSignature, FiscalDayNo, FiscalHash, LineKind,
-    LinePrices, LocalDateTime, Payment, ReceiptCounter, ReceiptFields, ReceiptGlobalNo,
-    ReceiptKind, ReceiptTax, ReceiptTaxes, TaxId,
+    ChainLink, CheckedReceipt, CounterKey, DeviceId, DeviceSignature, FiscalDay, FiscalDayNo,
+    FiscalHash, LineKind, LinePrices, LocalDateTime, Payment, ReceiptCounter, ReceiptFields,
+    ReceiptGlobalNo, ReceiptKind, ReceiptTax, ReceiptTaxes, TaxId,
 };
 
 use crate::storage::StorageError;
@@ -39,6 +39,81 @@ pub(crate) fn open_day(
     serde_json::to_string(&OpenDay {
         fiscal_day_no: day_no.get(),
         fiscal_day_opened: opened_at.to_string(),
+    })
+    .map_err(StorageError::new)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CloseDay {
+    fiscal_day_no: u32,
+    fiscal_day_counters: Vec<Counter>,
+    fiscal_day_device_signature: Signature,
+    receipt_counter: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Counter {
+    fiscal_counter_type: &'static str,
+    fiscal_counter_currency: String,
+    #[serde(rename = "fiscalCounterTaxID", skip_serializing_if = "Option::is_none")]
+    tax_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fiscal_counter_tax_percent: Option<Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fiscal_counter_money_type: Option<&'static str>,
+    fiscal_counter_value: Number,
+}
+
+/// The body of closeDay (§4.11), with its counters in signing order. `receipts` is the last receipt's counter, or 0
+/// for a day without any.
+pub(crate) fn close_day(
+    day: &FiscalDay,
+    receipts: u32,
+    signature: &DeviceSignature,
+) -> Result<String, StorageError> {
+    let counters = day
+        .counters
+        .non_zero()
+        .map(|(key, value)| {
+            Ok(match key {
+                CounterKey::ByTax {
+                    counter,
+                    currency,
+                    tax_id,
+                    tax_percent,
+                } => Counter {
+                    fiscal_counter_type: counter.fdms_name(),
+                    fiscal_counter_currency: currency.to_string(),
+                    tax_id: Some(tax_id.get()),
+                    fiscal_counter_tax_percent: tax_percent.map(number).transpose()?,
+                    fiscal_counter_money_type: None,
+                    fiscal_counter_value: number(value)?,
+                },
+                CounterKey::Balance {
+                    currency,
+                    money_type,
+                } => Counter {
+                    fiscal_counter_type: "BalanceByMoneyType",
+                    fiscal_counter_currency: currency.to_string(),
+                    tax_id: None,
+                    fiscal_counter_tax_percent: None,
+                    fiscal_counter_money_type: Some(money_type.fdms_name()),
+                    fiscal_counter_value: number(value)?,
+                },
+            })
+        })
+        .collect::<Result<Vec<_>, serde_json::Error>>()
+        .map_err(StorageError::new)?;
+    serde_json::to_string(&CloseDay {
+        fiscal_day_no: day.day_no.get(),
+        fiscal_day_counters: counters,
+        fiscal_day_device_signature: Signature {
+            hash: day.hash().to_string(),
+            signature: signature.to_string(),
+        },
+        receipt_counter: receipts,
     })
     .map_err(StorageError::new)
 }

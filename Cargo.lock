@@ -288,6 +288,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fake-fdms"
+version = "0.0.0"
+dependencies = [
+ "p256",
+ "serde",
+ "serde_json",
+ "tela-fiscal-core",
+]
+
+[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -827,6 +837,7 @@ dependencies = [
 name = "tela-fiscal-engine"
 version = "0.0.0"
 dependencies = [
+ "fake-fdms",
  "getrandom",
  "p256",
  "rusqlite",
