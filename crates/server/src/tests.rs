@@ -222,6 +222,51 @@ fn numbers_used_by_other_software_are_not_used_again() -> Result {
 }
 
 #[test]
+fn a_device_from_other_software_carries_on_from_its_last_day() -> Result {
+    let rig = Rig::new()?;
+    // The other software registered it, so its key is used up.
+    let elsewhere = rig.folder.join("elsewhere");
+    let elsewhere = elsewhere.to_str().ok_or("bad path")?;
+    let answers = [KEY, "yes", PASSPHRASE, PASSPHRASE];
+    assert!(rig.run_in(elsewhere, REGISTER, &answers)?.0);
+    rig.fake.closed_before(41, 207);
+    let command = format!("{REGISTER} --last-receipt 207");
+    let (ok, screen) = rig.run(&command, &answers)?;
+    assert!(!ok && screen.contains("DEV02"), "{screen}");
+
+    rig.fdms.reset_activation();
+    let (ok, screen) = rig.run(&command, &answers)?;
+    let said = "after receipt 207 and day 41";
+    assert!(ok && screen.contains(said), "{screen}");
+
+    // Stopped after the invoice, then run again.
+    rig.fake.fail_after(4, Fault::Refused(503, ""));
+    assert!(!rig.run("test-day --device 321", &[PASSPHRASE])?.0);
+    let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
+    assert!(ok && screen.contains("closed day 42"), "{screen}");
+    let two = "test-day --device 321 --second-currency ZWG";
+    let (ok, screen) = rig.run(two, &[PASSPHRASE])?;
+    assert!(ok && screen.contains("closed day 43"), "{screen}");
+
+    let receipts = rig.fake.receipts();
+    let numbers: Vec<_> = receipts
+        .iter()
+        .map(|it| (it.day_no, it.global_no))
+        .collect();
+    let expected = [
+        (42, 208),
+        (42, 209),
+        (43, 210),
+        (43, 211),
+        (43, 212),
+        (43, 213),
+    ];
+    assert_eq!(numbers, expected);
+    assert!(receipts.iter().all(|it| it.problems.is_empty()));
+    Ok(())
+}
+
+#[test]
 fn an_interrupted_test_day_carries_on_without_repeating_a_receipt() -> Result {
     let rig = Rig::new()?;
     assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
@@ -264,6 +309,22 @@ fn a_lost_answer_keeps_the_key_file() -> Result {
     rig.fdms.reset_activation();
     let (ok, screen) = rig.run(REGISTER, &[KEY, "yes", PASSPHRASE])?;
     assert!(ok, "{screen}");
+    Ok(())
+}
+
+#[test]
+fn a_refused_registration_can_simply_be_run_again() -> Result {
+    let rig = Rig::new()?;
+    let answers = [KEY, "yes", PASSPHRASE, PASSPHRASE];
+    // Refused at the first question: nothing is kept, not even a passphrase.
+    let (ok, screen) = rig.run(REGISTER, &["00000000"])?;
+    assert!(!ok && screen.contains("DEV02"), "{screen}");
+    assert!(!rig.folder.join("device-321.key").exists());
+    // Refused at the last step: the signing key is kept, with its passphrase.
+    rig.fdms.trouble(Trouble::Refused(422));
+    assert!(!rig.run(REGISTER, &answers)?.0);
+    let (ok, screen) = rig.run(REGISTER, &[KEY, "yes", PASSPHRASE])?;
+    assert!(ok && screen.contains("Registered as"), "{screen}");
     Ok(())
 }
 
