@@ -64,7 +64,7 @@ The command is `tela`. The same program is also installed as `tela-fiscal`; use 
 |---|---|
 | HTTP server | `axum` |
 | HTTP client and TLS | `reqwest` or `hyper` with `rustls` |
-| Storage | SQLite through `rusqlite` |
+| Storage | SQLite through `rusqlite` by default, replaceable (section 8.5) |
 | Decimals | `rust_decimal` |
 | Hashing and P-256 | `sha2`, `md-5`, `p256` |
 | CSR and certificates | `x509-cert` or `rcgen` |
@@ -251,7 +251,19 @@ If the clock has not passed the last receipt's date, date the new one a second a
 
 ### 8.5 Storage
 
-SQLite in WAL mode with full sync. Tables: `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt.
+The engine reaches storage through one interface, so whoever builds on Tela can use another database. SQLite is the default and the only one that ships in version 1. It needs nothing installed and works offline.
+
+Any other database has to keep the same rules:
+
+- **Save before sending.** Everything in step 4 of section 8.1 is saved in one transaction, or none of it is. Once saved, it survives a crash or power cut.
+- **No repeats.** The database itself refuses a second receipt with the same global number, or the same idempotency key, for one device.
+- **One engine per device.** The device lock covers every machine that can reach the database. An engine that has lost the lock can no longer save, even if it hasn't noticed.
+- **Saved receipts don't change.** Only their state and FDMS's response are updated.
+- **If the database can't be reached, stop signing.** Never fall back to memory or a second store.
+
+One shared set of tests checks these rules, and every database has to pass it, SQLite included.
+
+The default uses SQLite in WAL mode with full sync. Tables: `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt.
 
 Schema upgrades back up the database first and check the chain afterwards.
 
