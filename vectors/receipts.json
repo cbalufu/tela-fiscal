@@ -1,0 +1,82 @@
+{
+  "receipts": [
+    {
+      "id": "zimra-credit-note-2",
+      "source": "ZIMRA Fiscal Device Gateway API specification v7.2, §13.2.1, CreditNote example 2",
+      "receipt": {
+        "deviceId": 322,
+        "receiptType": "CreditNote",
+        "receiptCurrency": "USD",
+        "receiptGlobalNo": 85,
+        "receiptDate": "2020-09-19T09:23:07",
+        "receiptTotal": "-40.35",
+        "receiptTaxes": [
+          {
+            "taxId": 1,
+            "taxCode": null,
+            "taxPercent": null,
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "-7.00"
+          },
+          {
+            "taxId": 2,
+            "taxCode": null,
+            "taxPercent": "0",
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "-10.00"
+          },
+          {
+            "taxId": 3,
+            "taxCode": null,
+            "taxPercent": "14.5",
+            "taxAmount": "-3.00",
+            "salesAmountWithTax": "-23.00"
+          }
+        ],
+        "previousReceiptHash": "hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k="
+      },
+      "signingString": "322CREDITNOTEUSD852020-09-19T09:23:07-40350-7000.000-100014.50-300-2300hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k=",
+      "hash": "F9/QB0vhxQlEF2nk+oebwP8V+qBcNlOFvoTeE/1QxPc="
+    },
+    {
+      "id": "panierapp-test-mode-invoice",
+      "source": "@panierapp/zimra 1.0.10 README on npm (MIT), described there as a response from its test mode",
+      "receipt": {
+        "deviceId": 33389,
+        "receiptType": "FiscalInvoice",
+        "receiptCurrency": "USD",
+        "receiptGlobalNo": 68,
+        "receiptDate": "2026-05-14T13:13:33",
+        "receiptTotal": "5.81",
+        "receiptTaxes": [
+          {
+            "taxId": 2,
+            "taxCode": null,
+            "taxPercent": "0",
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "5.81"
+          }
+        ],
+        "previousReceiptHash": "7d4+Q17Vb3Hx6vr7Dmt8D34T+PbwtY+zDBttwWSSYvs="
+      },
+      "signingString": "33389FISCALINVOICEUSD682026-05-14T13:13:335810.0005817d4+Q17Vb3Hx6vr7Dmt8D34T+PbwtY+zDBttwWSSYvs=",
+      "hash": "tHD7PbrF/YOQlV/vIVtr/byOrjCKHiMj5TByHPP0oTA=",
+      "qr": {
+        "qrUrl": "https://fdmstest.zimra.co.zw",
+        "deviceSignature": "jGpuAD+aKyxNmNxwj/QvaH/6Twh2OFkr+KsFSqoXVDSZ/OCTLN2gDTRU85fcQdtPINWsXMfsboJE+8/CkWSmwLCa9sASc6Exin/75N+2BWJXuJGSr+UxqmnHjeXWrOVHkTiW6YB/J2UCkkxmEUBq3JYc/QXn3SGnw3jFt+tSN1GeJouy1u8qsOZb6cZsAlsjR2SDGfKNxb6MB97C3S52+8UHSAL7TK3VwORr/NyiDiKeq+IvkN7OQINTRvs94lLDMSXgvhAFy9ITcbUzcqGPTKG01GQwHxjZw2+/DIdhTuG8g86f17m5yAdhBHwddrTYFha9wN8c+gHpEqnmhAhYsw==",
+        "result": "https://fdmstest.zimra.co.zw/0000033389140520260000000068CC86EF9CDFA968E3",
+        "verificationCode": "CC86-EF9C-DFA9-68E3"
+      }
+    }
+  ],
+  "fdmsReceiptSignatures": [
+    {
+      "id": "zimra-fdms-receipt-signature",
+      "source": "ZIMRA Fiscal Device Gateway API specification v7.2, §13.2.2 example",
+      "deviceSignature": "YyXTSizBBrMjMk4VQL+sCNr+2AC6aQbDAn9JMV2rk3yJ6MDZwie0wqQW3oisNWrMkeZsuAyFSnFkU2A+pKm91sOHVdjeRBebjQgAQQIMTCVIcYrx+BizQ7Ib9iCdsVI+Jel2nThqQiQzfRef6EgtgsaIAN+PV55xSrHvPkIe+Bc=",
+      "receiptId": 48377,
+      "serverDate": "2019-09-19T15:43:12",
+      "hash": "JQoIo/AgOsvm+PUQpvlQ/U7YMei3m/jbygNrBVfz6Sg="
+    }
+  ]
+}

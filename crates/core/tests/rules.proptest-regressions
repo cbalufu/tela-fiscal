@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 705dfa525a5578d4b0f6ef6532240e847ccc67e2314f496cda4ffc34d710a1eb # shrinks to (lines, shuffled) = ([ReceiptTax { tax_id: TaxId(1), tax_code: None, tax_percent: Some(TaxPercent(0)), tax_amount: Cents(0), sales_amount_with_tax: Cents(0) }, ReceiptTax { tax_id: TaxId(1), tax_code: Some(TaxCode("C")), tax_percent: Some(TaxPercent(0)), tax_amount: Cents(5698), sales_amount_with_tax: Cents(78498) }], [ReceiptTax { tax_id: TaxId(1), tax_code: Some(TaxCode("C")), tax_percent: Some(TaxPercent(0)), tax_amount: Cents(5698), sales_amount_with_tax: Cents(78498) }, ReceiptTax { tax_id: TaxId(1), tax_code: None, tax_percent: Some(TaxPercent(0)), tax_amount: Cents(0), sales_amount_with_tax: Cents(0) }])

@@ -4,7 +4,7 @@
 
 *Tela* means "to pay tax" in Tonga.
 
-- **Status:** design, nothing built yet
+- **Status:** `core` is built (milestone 1). It has not been run against FDMS.
 - **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
 - **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
 
@@ -73,7 +73,7 @@ The command is `tela`. The same program is also installed as `tela-fiscal`; use 
 
 ## 4. Core types
 
-Use separate types so that values can't be mixed up: `Cents(i64)`, `TaxPercent`, `TaxId`, `DeviceId`, `FiscalDayNo`, `ReceiptCounter`, `ReceiptGlobalNo`, `Currency`, `ReceiptHash`.
+Use separate types so that values can't be mixed up: `Cents(i64)`, `TaxPercent`, `TaxId`, `DeviceId`, `FiscalDayNo`, `ReceiptCounter`, `ReceiptGlobalNo`, `Currency`, `FiscalHash`.
 
 ## 5. Signing rules
 
@@ -110,9 +110,10 @@ Each counter line is the counter type, currency, tax percentage **or** money typ
 
 ### 5.3 Signature
 
-- Prefer ECDSA P-256 with SHA-256; RSA 2048 with SHA-256 is the alternative.
+- Prefer ECDSA P-256 with SHA-256; RSA 2048 with SHA-256 is the alternative. `core` supports both. Question 1 in section 13 affects only ECDSA, because an RSA signature has one encoding.
 - Hash **once**. Most libraries hash internally when given a message, so passing them an existing hash can hash it twice. Test this explicitly.
-- **OPEN:** whether ECDSA signatures must be DER or raw `r||s`. The spec sections reviewed don't say. Android and Apple normally return DER; Windows CNG and TPMs return raw values. `core` converts between them.
+- **OPEN:** whether ECDSA signatures must be DER or raw `r||s`. The spec doesn't say. Android and Apple normally return DER; Windows CNG and TPMs return raw values. `core` converts between them, and sends DER on the evidence in section 13.
+- `core` checks every new signature against the signer's own public key, so a signer that hashes twice is caught before the receipt takes a number.
 
 ### 5.4 QR code (§11)
 
@@ -127,7 +128,7 @@ Each counter line is the counter type, currency, tax percentage **or** money typ
 
 The printed verification code is the same 16 characters in groups of four, such as `4C8B-E276-6333-0417`.
 
-**OPEN:** the spec describes the MD5 input as the hexadecimal signature. Read this as the raw signature bytes, not the hex text, and confirm by scanning a test receipt.
+**OPEN:** the spec describes the MD5 input as the hexadecimal signature. Read this as the raw signature bytes, not the hex text. A published test-mode receipt matches the raw bytes and not the hex text. Still to confirm by scanning a receipt of our own.
 
 ## 6. Test vectors
 
@@ -143,7 +144,11 @@ The printed verification code is the same 16 characters in groups of four, such 
 | Debit note 2 | An extra space inside the time | No |
 | Fiscal day | A stray `L` in `USDLCASH`, with counters out of the documented order | No |
 
-A receipt published by an npm package, which says it came from ZIMRA's test environment, also matches the documented rules exactly. That makes two clean receipt vectors and no clean fiscal day vector.
+A receipt published by an npm package, which says it came from its test mode, also matches the documented rules exactly. That makes two clean receipt vectors and no clean fiscal day vector.
+
+The spec has two more samples, both of what FDMS signs in reply. The receipt one (§13.2.2) matches its rules exactly and is used as a test. The fiscal day one (§13.3.2) has the same stray `L`, and orders the money counters differently from the sample in §13.3.1, so the two day samples contradict each other.
+
+`vectors/zimra-samples-with-errors.json` keeps the five faulty receipt samples with the text that reproduces each hash, and a test proves that they are faulty.
 
 **Never add spaces to the code to make a ZIMRA sample pass.** Get more vectors from receipts that the test environment has accepted, and get a fiscal day vector as early as possible.
 
@@ -258,10 +263,12 @@ pub trait Signer: Send + Sync {
     fn algorithm(&self) -> KeyAlgorithm;
     fn public_key_der(&self) -> Result<Vec<u8>, SignError>;
     /// Signs an existing SHA-256 digest. Implementations must not hash again.
-    fn sign_digest(&self, digest: &[u8; 32]) -> Result<Vec<u8>, SignError>;
+    fn sign_digest(&self, digest: &[u8; 32]) -> Result<Signed, SignError>; // ECDSA or RSA
     fn protection(&self) -> KeyProtection; // Hardware or Software
 }
 ```
+
+`Signed` holds an `EcdsaSignature` or an `RsaSignature`. `EcdsaSignature` can only be built with `from_der` or `from_raw`, so each backend has to say which encoding it returns. Plain bytes would leave that to be guessed.
 
 | Backend | Order |
 |---|---|
@@ -364,7 +371,20 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 | 7 | Recovery after a lost key | ZIMRA |
 | 8 | How a Red receipt should be corrected | ZIMRA |
 | 9 | Rounding method, and how much difference FDMS tolerates | Test environment |
-| 10 | Licence: Apache-2.0 (suggested), or MPL-2.0 to keep changes to these files open | Maintainer, before the first outside contribution |
+| 10 | Licence | **Decided, 30 December 2026:** Apache-2.0. Closed-source POS apps can embed Tela, and it includes a patent grant |
+
+### Evidence so far
+
+None of this replaces our own test-environment results. "zimra-fdms" is an MIT-licensed [TypeScript client](https://github.com/munashe-chivandire/zimra-fdms) whose README says it was checked against ZIMRA's test environment. We have not verified that claim.
+
+| # | Evidence | What `core` does |
+|---|---|---|
+| 1 | zimra-fdms reports that FDMS rejects raw signatures with RCPT020 and accepts DER | Sends DER |
+| 2 | The sample in §13.3.1 follows type, then taxID or money type, then currency. zimra-fdms uses the written order and reports successful closes, but doesn't say whether any had two currencies | Follows the written order |
+| 3 | The `L` appears only in `USDLCASH`, in both day samples. zimra-fdms adds none | Adds no `L` |
+| 4 | §5.4.5 numbers the money types. The sample in §13.3.1 has cash before card, which is that order; the one in §13.3.2 has card first. zimra-fdms uses the numbers | Sorts by number |
+| 5 | A copy of ZIMRA's Swagger file in zimra-fdms has paths such as `POST /Device/v1/{deviceID}/SubmitReceipt` and `POST /Public/v1/{deviceID}/RegisterDevice`, with headers `DeviceModelName` and `DeviceModelVersion`. §4 of the spec calls the second one `DeviceModelVersionNo` | Not needed yet |
+| 6 | The published test-mode receipt matches raw bytes only | Uses raw bytes |
 
 Settle 1 to 4 first. A wrong answer to any of them means rejected receipts or days that won't close.
 

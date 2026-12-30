@@ -1,0 +1,19 @@
+# Working on Tela
+
+Read [DESIGN.md](DESIGN.md) first. Section 2 lists the rules that must never break, and section 13 lists what is still unknown about FDMS.
+
+- **Do not change signing code to make a ZIMRA sample pass.** Five receipt samples and both fiscal day samples contain errors. See [`vectors/README.md`](vectors/README.md).
+- **Do not add or change a vector without a source** that someone else can check.
+- **Do not guess about FDMS.** If the spec doesn't say, add an open question to DESIGN.md with the evidence you have.
+- **Use only the sources in section 14 of DESIGN.md.** No code, keys, documents or data from an employer or client.
+- `core` stays free of network, disk, clock, `unsafe` and floating point.
+- Check values when they are built, and give each its own type. See `crates/core/src/types.rs`.
+- Never put private keys, activation keys, API tokens or buyer details in code, logs, errors or tests.
+
+Before pushing:
+
+```
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
