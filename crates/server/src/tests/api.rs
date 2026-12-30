@@ -1,0 +1,555 @@
+//! The HTTP API, over a real socket. Every answer is also held to the OpenAPI
+//! file.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tela_fiscal_engine::Engine;
+
+use super::*;
+use crate::files;
+use crate::problem::Code;
+use crate::service::{ROUTES, Service, Settings};
+
+const TIN: &str = "1234567890";
+
+fn openapi() -> Result<Value> {
+    Ok(serde_json::from_str(include_str!("../../openapi.json"))?)
+}
+
+/// Checks a value against a schema: nothing missing, nothing extra.
+fn conform(all: &Value, schema: &Value, value: &Value, at: &str) {
+    if let Some(name) = schema["$ref"].as_str() {
+        let schema = all.pointer(name.trim_start_matches('#'));
+        return conform(all, schema.unwrap_or(&Value::Null), value, at);
+    }
+    let right = match schema["type"].as_str() {
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("string") => value.is_string(),
+        Some("integer") => value.is_i64(),
+        Some("boolean") => value.is_boolean(),
+        _ => false,
+    };
+    assert!(right, "{at}: {value} is not {schema}");
+    if let Some(allowed) = schema["enum"].as_array() {
+        assert!(allowed.contains(value), "{at}: {value}");
+    }
+    for name in schema["required"].as_array().into_iter().flatten() {
+        assert!(
+            !value[name.as_str().unwrap_or_default()].is_null(),
+            "{at}: no {name}"
+        );
+    }
+    for (name, value) in value.as_object().into_iter().flatten() {
+        let at = format!("{at}.{name}");
+        conform(all, &schema["properties"][name], value, &at);
+    }
+    for value in value.as_array().into_iter().flatten() {
+        conform(all, &schema["items"], value, at);
+    }
+}
+
+/// How the OpenAPI file writes a path, with names in place of numbers.
+fn pattern(path: &str) -> String {
+    let mut before = "";
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        parts.push(match before {
+            "devices" => "{deviceId}",
+            "receipts" => "{receiptGlobalNo}",
+            _ => part,
+        });
+        before = part;
+    }
+    parts.join("/")
+}
+
+struct Api {
+    port: u16,
+    token: String,
+    log: Arc<Mutex<String>>,
+}
+
+impl Api {
+    fn start(rig: &Rig) -> Result<Self> {
+        files::make_private(&rig.folder)?;
+        let token = files::token(&rig.folder)?;
+        let log = Arc::new(Mutex::new(String::new()));
+        let kept = Arc::clone(&log);
+        let settings = Settings {
+            folder: rig.folder.clone(),
+            server: Server::stand_in(rig.fdms.address(), rig.fdms.root()).ok_or("no server")?,
+            token: token.clone(),
+            passphrase: Zeroizing::new(PASSPHRASE.to_owned()),
+            log: Arc::new(move |text| {
+                if let Ok(mut log) = kept.lock() {
+                    log.push_str(text);
+                }
+            }),
+        };
+        let engine = Engine::open(rig.folder.join("tela.db"))?;
+        let (service, _) = Service::start(engine, settings)?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        std::thread::spawn(move || service.listen(&listener).ok());
+        Ok(Self {
+            port,
+            token: token.to_string(),
+            log,
+        })
+    }
+
+    /// Sends these bytes, and reads the answer.
+    fn raw(&self, request: &str) -> Result<(u16, Value)> {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port))?;
+        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        stream.write_all(request.as_bytes())?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        let answer = answer
+            .strip_prefix("HTTP/1.1 100 Continue\r\n\r\n")
+            .unwrap_or(&answer);
+        let (head, body) = answer.split_once("\r\n\r\n").ok_or("no body")?;
+        let status = head.split(' ').nth(1).ok_or("no status")?.parse()?;
+        Ok((status, serde_json::from_str(body)?))
+    }
+
+    fn head(&self, method: &str, path: &str) -> String {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: localhost:{}\r\nAuthorization: Bearer {}\r\n",
+            self.port, self.token
+        )
+    }
+
+    /// Makes a call and checks the answer against the OpenAPI file.
+    fn call(&self, method: &str, path: &str, more: &str, body: &str) -> Result<(u16, Value)> {
+        let (status, answer) = self.raw(&format!(
+            "{}{more}Content-Length: {}\r\n\r\n{body}",
+            self.head(method, path),
+            body.len()
+        ))?;
+        let all = openapi()?;
+        let pattern = pattern(path);
+        let answers = &all["paths"][pattern][method.to_lowercase()]["responses"];
+        let found = answers
+            .get(status.to_string())
+            .unwrap_or(&answers["default"]);
+        let schema = &found["content"]["application/json"]["schema"];
+        conform(&all, schema, &answer, path);
+        Ok((status, answer))
+    }
+
+    fn get(&self, path: &str) -> Result<(u16, Value)> {
+        self.call("GET", path, "", "")
+    }
+
+    fn post(&self, path: &str, body: &Value) -> Result<(u16, Value)> {
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        self.call("POST", path, "", &body)
+    }
+
+    fn issue(&self, key: &str, receipt: &Value) -> Result<(u16, Value)> {
+        let key = format!("Idempotency-Key: {key}\r\n");
+        let body = receipt.to_string();
+        self.call("POST", "/v1/devices/321/receipts", &key, &body)
+    }
+
+    /// Asks for the device's status until it is as expected.
+    fn wait_for(&self, right: impl Fn(&Value) -> bool) -> Result<Value> {
+        let mut last = Value::Null;
+        for _ in 0..200 {
+            last = self.get("/v1/devices/321/status")?.1;
+            if right(&last) {
+                return Ok(last);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err(format!("still {last}").into())
+    }
+
+    fn all_sent(&self) -> Result<Value> {
+        self.wait_for(|status| status["queue"] == json!({"waiting": 0}))
+    }
+}
+
+/// A device that the command line registered, and the API on top of it.
+fn ready() -> Result<(Rig, Api)> {
+    let rig = Rig::new()?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    let api = Api::start(&rig)?;
+    Ok((rig, api))
+}
+
+pub(super) fn sale(invoice_no: &str) -> Value {
+    json!({
+        "type": "FiscalInvoice",
+        "invoiceNo": invoice_no,
+        "currency": "USD",
+        "taxInclusive": true,
+        "lines": [
+            {"name": "Bread", "hsCode": "19053100", "price": "1.155", "quantity": "10", "taxId": 3},
+        ],
+        "payments": [{"type": "Cash", "amount": "11.55"}],
+        "buyer": {"name": "Rudo Private", "tin": "2000000001"},
+    })
+}
+
+fn credit(invoice_no: &str) -> Value {
+    json!({
+        "type": "CreditNote",
+        "invoiceNo": invoice_no,
+        "currency": "USD",
+        "taxInclusive": true,
+        "originalReceiptGlobalNo": 1,
+        "reason": "Returned",
+        "lines": [
+            {"name": "Bread", "hsCode": "19053100", "quantity": "1", "total": "-1.55", "taxId": 3},
+        ],
+        "payments": [{"type": "Cash", "amount": "-1.55"}],
+    })
+}
+
+#[test]
+fn a_device_is_registered_and_trades_for_a_day() -> Result {
+    let rig = Rig::new()?;
+    let api = Api::start(&rig)?;
+    let mut device = json!({
+        "deviceId": 321, "serialNo": "SN-1", "modelName": "Server", "modelVersion": "v1",
+        "activationKey": KEY,
+    });
+    // The first call only says whose device it is.
+    let (status, answer) = api.post("/v1/devices", &device)?;
+    assert_eq!(
+        (status, &answer["code"]),
+        (409, &json!("taxpayer_not_confirmed"))
+    );
+    assert_eq!(answer["taxpayer"]["tin"], TIN);
+    assert_eq!(api.get("/v1/devices/321/status")?.0, 404);
+    device["taxpayerTin"] = TIN.into();
+    let (status, answer) = api.post("/v1/devices", &device)?;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["key"]["protection"], "software");
+    assert_eq!(api.post("/v1/devices", &device)?.1["code"], "device_exists");
+
+    assert_eq!(api.issue("a", &sale("INV-1"))?.1["code"], "no_open_day");
+    let (status, day) = api.post("/v1/devices/321/days", &Value::Null)?;
+    assert_eq!((status, &day["fiscalDayNo"]), (200, &json!(1)));
+    let (status, first) = api.issue("a", &sale("INV-1"))?;
+    assert_eq!((status, &first["receiptGlobalNo"]), (200, &json!(1)));
+    assert_eq!(first["total"], "11.55");
+    assert_eq!(first["taxes"][0]["taxAmount"], "1.55");
+    // Again with the same key: the same receipt, whatever its state is now.
+    let (_, again) = api.issue("a", &sale("INV-1"))?;
+    assert_eq!(again["qrUrl"], first["qrUrl"]);
+    let (status, reused) = api.issue("a", &sale("INV-2"))?;
+    assert_eq!(
+        (status, &reused["code"]),
+        (409, &json!("idempotency_key_reused"))
+    );
+    let (_, used) = api.issue("b", &sale("INV-1"))?;
+    assert_eq!(
+        (&used["code"], &used["rule"]),
+        (&json!("invoice_no_used"), &json!("RCPT013"))
+    );
+    let (status, note) = api.issue("c", &credit("CN-1"))?;
+    assert_eq!((status, &note["total"]), (200, &json!("-1.55")));
+
+    let status = api.all_sent()?;
+    assert_eq!(status["lastReceiptGlobalNo"], 2);
+    let (_, sent) = api.get("/v1/devices/321/receipts/1")?;
+    assert_eq!(sent["state"], "accepted", "{sent}");
+    assert_eq!(api.get("/v1/devices/321/receipts/3")?.0, 404);
+
+    let mut closed = api.post("/v1/devices/321/days/current/close", &Value::Null)?;
+    assert_eq!(
+        (closed.0, &closed.1["state"]),
+        (202, &json!("close_initiated"))
+    );
+    for _ in 0..20 {
+        if closed.0 != 202 {
+            break;
+        }
+        closed = api.post("/v1/devices/321/days/current/close", &Value::Null)?;
+    }
+    assert_eq!(closed, (200, json!({"state": "closed", "fiscalDayNo": 1})));
+    assert_eq!(rig.fake.receipts().len(), 2);
+
+    let log = api.log.lock().map_err(|_| "the log broke")?.clone();
+    assert!(log.contains("registered"), "{log}");
+    for secret in [KEY, PASSPHRASE, api.token.as_str(), "Rudo"] {
+        assert!(!log.contains(secret), "{log}");
+    }
+    Ok(())
+}
+
+#[test]
+fn only_programs_with_the_token_get_in() -> Result {
+    let rig = Rig::new()?;
+    let api = Api::start(&rig)?;
+    let (port, token) = (api.port, &api.token);
+    let ask = |headers: &str| -> Result<(u16, String)> {
+        let (status, body) = api.raw(&format!("GET /v1/health HTTP/1.1\r\n{headers}\r\n"))?;
+        Ok((status, body["code"].as_str().unwrap_or("in").to_owned()))
+    };
+    let bearer = format!("Authorization: Bearer {token}\r\n");
+    for host in [format!("127.0.0.1:{port}"), format!("LOCALHOST:{port}")] {
+        assert_eq!(
+            ask(&format!("Host: {host}\r\n{bearer}"))?,
+            (200, "in".to_owned())
+        );
+    }
+    // A name that a web page points here, another port, and none at all.
+    let not_here = (403, "host_not_allowed".to_owned());
+    for host in [
+        format!("Host: evil.example:{port}\r\n"),
+        format!("Host: localhost.evil.example:{port}\r\n"),
+        "Host: localhost:1\r\n".to_owned(),
+        "Host: localhost\r\n".to_owned(),
+        String::new(),
+    ] {
+        assert_eq!(ask(&format!("{host}{bearer}"))?, not_here, "{host}");
+    }
+    let host = format!("Host: localhost:{port}\r\n");
+    for origin in ["https://evil.example", "null", "http://localhost"] {
+        let answer = ask(&format!("{host}{bearer}Origin: {origin}\r\n"))?;
+        assert_eq!(answer, (403, "origin_not_allowed".to_owned()));
+    }
+    let short = &token[1..];
+    for wrong in [
+        String::new(),
+        "Authorization: Bearer \r\n".to_owned(),
+        format!("Authorization: Bearer {short}\r\n"),
+        format!("Authorization: Bearer {token}0\r\n"),
+        format!("Authorization: Basic {token}\r\n"),
+    ] {
+        let answer = ask(&format!("{host}{wrong}"))?;
+        assert_eq!(answer, (401, "unauthorized".to_owned()), "{wrong}");
+    }
+    let twice = ask(&format!("{host}{bearer}{bearer}"))?;
+    assert_eq!(twice, (400, "bad_request".to_owned()));
+    Ok(())
+}
+
+#[test]
+fn requests_can_come_in_every_usual_form() -> Result {
+    let rig = Rig::new()?;
+    let api = Api::start(&rig)?;
+    let post = api.head("POST", "/v1/devices");
+    let code = |rest: &str| -> Result<(u16, String)> {
+        let (status, body) = api.raw(&format!("{post}{rest}"))?;
+        Ok((status, body["code"].as_str().unwrap_or_default().to_owned()))
+    };
+    let device = r#"{"deviceId":321,"serialNo":"SN-1","modelName":"S","modelVersion":"1","activationKey":"12AXC178"}"#;
+    let whole = (409, "taxpayer_not_confirmed".to_owned());
+    // As .NET sends it, in chunks.
+    let (one, two) = device.split_at(20);
+    let chunks = format!(
+        "Transfer-Encoding: chunked\r\n\r\n{:x}\r\n{one}\r\n{:X};x=y\r\n{two}\r\n0\r\n\r\n",
+        one.len(),
+        two.len()
+    );
+    assert_eq!(code(&chunks)?, whole);
+    let length = device.len();
+    let expect = format!("Expect: 100-continue\r\nContent-Length: {length}\r\n\r\n{device}");
+    assert_eq!(code(&expect)?, whole);
+
+    let bad = (400, "bad_request".to_owned());
+    for rest in [
+        "Content-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        "Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+        "Content-Length: +2\r\n\r\n{}",
+        "Transfer-Encoding: gzip\r\n\r\n{}",
+        "Transfer-Encoding: chunked\r\n\r\nzz\r\n",
+        "Transfer-Encoding: chunked\r\n\r\n2\r\n{}}}0\r\n\r\n",
+        "Bad header\r\n\r\n",
+    ] {
+        assert_eq!(code(rest)?, bad, "{rest}");
+    }
+    let large = (413, "too_large".to_owned());
+    for rest in [
+        "Content-Length: 1048577\r\n\r\n".to_owned(),
+        "Content-Length: 99999999999999999999999\r\n\r\n".to_owned(),
+        "Transfer-Encoding: chunked\r\n\r\nfffffff\r\n".to_owned(),
+        format!("X: {}\r\n\r\n", "x".repeat(20_000)),
+    ] {
+        assert_eq!(code(&rest)?, large);
+    }
+    let end = "\r\n";
+    let (status, answer) = api.raw(&format!("{}{end}", api.head("GET", "/v1/devices")))?;
+    assert_eq!(
+        (status, &answer["code"]),
+        (405, &json!("method_not_allowed"))
+    );
+    for path in [
+        "/",
+        "/v1/health/",
+        "/v1/devices/+321/status",
+        "/v1/devices/x/status",
+    ] {
+        let (status, _) = api.raw(&format!("{}{end}", api.head("GET", path)))?;
+        assert_eq!(status, 404, "{path}");
+    }
+    // An error about a new device never repeats the activation key.
+    let (_, answer) = api.post("/v1/devices", &json!({"deviceId": KEY}))?;
+    assert!(!answer.to_string().contains(KEY), "{answer}");
+    Ok(())
+}
+
+#[test]
+fn a_bad_receipt_is_explained_and_takes_no_number() -> Result {
+    let (_rig, api) = ready()?;
+    api.post("/v1/devices/321/days", &Value::Null)?;
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut receipt = sale("INV-1");
+        change(&mut receipt);
+        receipt
+    };
+    let no_key = api.post("/v1/devices/321/receipts", &sale("INV-1"))?;
+    assert_eq!(no_key.1["code"], "idempotency_key_missing");
+    for (receipt, code, says) in [
+        // Money as a JSON number could have been rounded already.
+        (
+            with(&|it| it["payments"][0]["amount"] = json!(11.55)),
+            "invalid_json",
+            "string",
+        ),
+        (
+            with(&|it| it["payment"] = json!([])),
+            "invalid_json",
+            "payment",
+        ),
+        (
+            with(&|it| it["payments"][0]["amount"] = "11.555".into()),
+            "invalid_value",
+            "payment 1",
+        ),
+        (
+            with(&|it| it["lines"][0]["hsCode"] = "1".into()),
+            "invalid_value",
+            "line 1 hsCode",
+        ),
+        (
+            with(&|it| it["type"] = "CreditNote".into()),
+            "invalid_value",
+            "reason",
+        ),
+        (
+            with(&|it| it["reason"] = "Why".into()),
+            "invalid_value",
+            "reason",
+        ),
+        (
+            with(&|it| it["payments"][0]["amount"] = "1.00".into()),
+            "receipt_refused",
+            "add up",
+        ),
+    ] {
+        let (_, answer) = api.issue("a", &receipt)?;
+        assert_eq!(answer["code"], code, "{answer}");
+        assert!(answer["message"].to_string().contains(says), "{answer}");
+        if code == "receipt_refused" {
+            assert_eq!(answer["problems"][0]["rule"], "RCPT039");
+        }
+    }
+    let mut orphan = credit("CN-1");
+    orphan["originalReceiptGlobalNo"] = json!(9);
+    let (status, answer) = api.issue("a", &orphan)?;
+    assert_eq!((status, &answer["rule"]), (422, &json!("RCPT032")));
+    // The key was never used up, and neither was a number.
+    let (status, issued) = api.issue("a", &sale("INV-1"))?;
+    assert_eq!((status, &issued["receiptGlobalNo"]), (200, &json!(1)));
+    Ok(())
+}
+
+#[test]
+fn an_outage_does_not_stop_sales() -> Result {
+    let (rig, api) = ready()?;
+    api.all_sent()?;
+    for _ in 0..2 {
+        rig.fake.fail_after(0, Fault::Refused(503, ""));
+    }
+    api.post("/v1/devices/321/days", &Value::Null)?;
+    assert_eq!(api.issue("a", &sale("INV-1"))?.0, 200);
+    let status = api.wait_for(|status| !status["queue"]["problem"].is_null())?;
+    assert_eq!(status["queue"]["problem"]["fdmsStatus"], 503, "{status}");
+    // It tries again by itself.
+    api.all_sent()?;
+    assert_eq!(rig.fake.receipts().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_refused_receipt_waits_until_someone_sends_it_again() -> Result {
+    let (rig, api) = ready()?;
+    api.post("/v1/devices/321/days", &Value::Null)?;
+    api.all_sent()?;
+    rig.fake.fail_after(0, Fault::Refused(400, ""));
+    api.issue("a", &sale("INV-1"))?;
+    let status = api.wait_for(|status| status["queue"]["refusedReceiptGlobalNo"] == 1)?;
+    assert_eq!(status["queue"]["waiting"], 1);
+    let (_, answer) = api.post("/v1/devices/321/days/current/close", &Value::Null)?;
+    assert_eq!(answer["code"], "not_all_sent");
+    let (status, _) = api.post("/v1/devices/321/receipts/1/send-again", &Value::Null)?;
+    assert_eq!(status, 200);
+    api.all_sent()?;
+    assert_eq!(rig.fake.receipts().len(), 1);
+    let nothing = api.post("/v1/devices/321/receipts/2/send-again", &Value::Null)?;
+    assert_eq!(nothing.1["code"], "receipt_not_found");
+    Ok(())
+}
+
+#[test]
+fn a_failed_close_is_an_error_and_can_be_repeated() -> Result {
+    let (rig, api) = ready()?;
+    api.post("/v1/devices/321/days", &Value::Null)?;
+    api.issue("a", &sale("INV-1"))?;
+    api.all_sent()?;
+    rig.fake.fail_next_close("CountersMismatch");
+    let close = || -> Result<(u16, Value)> {
+        for _ in 0..20 {
+            let answer = api.post("/v1/devices/321/days/current/close", &Value::Null)?;
+            if answer.0 != 202 {
+                return Ok(answer);
+            }
+        }
+        Err("it never closed".into())
+    };
+    let (status, answer) = close()?;
+    assert_eq!((status, &answer["code"]), (409, &json!("day_close_failed")));
+    assert_eq!(answer["fdmsCode"], "CountersMismatch");
+    assert_eq!(close()?.0, 200);
+    Ok(())
+}
+
+#[test]
+fn the_openapi_file_lists_every_address_and_code() -> Result {
+    let all = openapi()?;
+    let mut written = Vec::new();
+    for (path, methods) in all["paths"].as_object().ok_or("no paths")? {
+        for method in methods.as_object().ok_or("no methods")?.keys() {
+            written.push((method.to_uppercase(), path.clone()));
+        }
+    }
+    let mut built: Vec<_> = ROUTES
+        .iter()
+        .map(|(method, path, _)| ((*method).to_owned(), (*path).to_owned()))
+        .collect();
+    written.sort();
+    built.sort();
+    assert_eq!(written, built);
+    let codes: Vec<_> = Code::ALL.iter().map(|code| code.as_str()).collect();
+    assert_eq!(
+        all["components"]["schemas"]["Error"]["properties"]["code"]["enum"],
+        json!(codes)
+    );
+    assert_eq!(all["info"]["version"], env!("CARGO_PKG_VERSION"));
+    Ok(())
+}

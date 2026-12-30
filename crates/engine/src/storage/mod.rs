@@ -58,15 +58,20 @@ pub(crate) struct ConfigRow {
 
 /// How far a fiscal day has got (section 7.6 of DESIGN.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DayState {
+pub enum DayState {
+    /// It takes receipts.
     Opened,
+    /// It is being closed, and takes no receipts.
     CloseInitiated,
+    /// FDMS found a mistake in the close. It takes receipts again.
     CloseFailed,
+    /// FDMS has closed it.
     Closed,
 }
 
 impl DayState {
-    pub(crate) const fn as_str(self) -> &'static str {
+    /// The name used in the database and the API.
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Opened => "opened",
             Self::CloseInitiated => "close_initiated",
@@ -151,6 +156,8 @@ pub(crate) trait Transaction {
     /// Adds or updates how a device is registered.
     fn set_registration(&mut self, registration: &Registration) -> Result<()>;
     fn registration(&mut self, device: DeviceId) -> Result<Option<Registration>>;
+    /// Every device that was ever registered from here.
+    fn registered(&mut self) -> Result<Vec<DeviceId>>;
     fn add_certificate(&mut self, device: DeviceId, pem: &str) -> Result<()>;
     fn latest_certificate(&mut self, device: DeviceId) -> Result<Option<String>>;
 
@@ -183,6 +190,8 @@ pub(crate) trait Transaction {
     /// The running totals of a day.
     fn counters(&mut self, device: DeviceId, day: FiscalDayNo) -> Result<BTreeMap<String, Cents>>;
 
+    /// How many messages are waiting to be sent.
+    fn queue_length(&mut self, device: DeviceId) -> Result<u32>;
     /// The next message to send.
     fn queue_head(&mut self, device: DeviceId) -> Result<Option<QueueRow>>;
     fn open_request(&mut self, device: DeviceId, day: FiscalDayNo) -> Result<String>;

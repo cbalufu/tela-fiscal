@@ -83,6 +83,9 @@ impl Transaction for CrashingTransaction<'_> {
     fn registration(&mut self, device: DeviceId) -> Stored<Option<Registration>> {
         self.0.registration(device)
     }
+    fn registered(&mut self) -> Stored<Vec<DeviceId>> {
+        self.0.registered()
+    }
     fn add_certificate(&mut self, device: DeviceId, pem: &str) -> Stored<()> {
         self.1.around(|| self.0.add_certificate(device, pem))
     }
@@ -141,6 +144,9 @@ impl Transaction for CrashingTransaction<'_> {
     }
     fn counters(&mut self, device: DeviceId, day: FiscalDayNo) -> Stored<BTreeMap<String, Cents>> {
         self.0.counters(device, day)
+    }
+    fn queue_length(&mut self, device: DeviceId) -> Stored<u32> {
+        self.0.queue_length(device)
     }
     fn queue_head(&mut self, device: DeviceId) -> Stored<Option<QueueRow>> {
         self.0.queue_head(device)

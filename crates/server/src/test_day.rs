@@ -70,7 +70,11 @@ pub(crate) fn run(
                 .into(),
         );
     }
-    close(device, connection, person)
+    let day = close(device, connection, person)?;
+    person.tell(&format!(
+        "ZIMRA closed day {day}. The whole test day worked."
+    ));
+    Ok(())
 }
 
 fn in_force(tax: &ApplicableTax, today: LocalDate) -> bool {
@@ -159,7 +163,11 @@ fn issue(device: &Device, receipt: &NewReceipt, person: &mut dyn Person) -> Resu
 
 /// Sends everything that is waiting. `false` if ZIMRA marked a receipt in a way
 /// that keeps the day from closing.
-fn send_all(device: &Device, connection: &Connection, person: &mut dyn Person) -> Result<bool> {
+pub(crate) fn send_all(
+    device: &Device,
+    connection: &Connection,
+    person: &mut dyn Person,
+) -> Result<bool> {
     let mut clean = true;
     let mut failures = 0;
     loop {
@@ -194,16 +202,16 @@ fn report(receipt: &SavedReceipt, person: &mut dyn Person) -> bool {
     clean
 }
 
-fn close(device: &Device, connection: &Connection, person: &mut dyn Person) -> Result {
+/// Closes the day, and waits until ZIMRA has decided.
+pub(crate) fn close(
+    device: &Device,
+    connection: &Connection,
+    person: &mut dyn Person,
+) -> Result<FiscalDayNo> {
     person.tell("Closing the day.");
     for _ in 0..TRIES {
         match device.close_day(connection) {
-            Ok(Closing::Closed(day)) => {
-                person.tell(&format!(
-                    "ZIMRA closed day {day}. The whole test day worked."
-                ));
-                return Ok(());
-            }
+            Ok(Closing::Closed(day)) => return Ok(day),
             Ok(Closing::Failed { code }) => {
                 return Err(format!("ZIMRA refused to close the day: {code}").into());
             }

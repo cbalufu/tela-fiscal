@@ -1,9 +1,16 @@
-//! `tela`: Tela's command line.
+//! `tela`: Tela's command line and local API.
 //!
-//! For now it registers a device with ZIMRA's **test** system, renews its
-//! certificate, shows where it stands and runs a whole test day. It can't reach production.
+//! It registers a device with ZIMRA's **test** system, issues receipts, opens
+//! and closes days, and runs the local HTTP API. It can't reach production.
 
 mod commands;
+mod files;
+mod http;
+mod json;
+mod problem;
+mod service;
+mod setup;
+mod support;
 mod terminal;
 mod test_day;
 #[cfg(test)]
