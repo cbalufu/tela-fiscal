@@ -32,7 +32,24 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 
 It also has the connection to FDMS: registering a device, its certificate and renewal, and HTTPS in which the device's own key proves who is calling. `crates/fake-fdms` stands in for FDMS in tests, over real HTTPS.
 
-`crates/server` has the `tela` command, for ZIMRA's **test** system only:
+`crates/server` has the `tela` command, for ZIMRA's **test** system only. `tela serve` runs an HTTP API that any language on the same machine can use, and sends the receipts in the background:
+
+```
+cargo run -p tela-fiscal -- serve
+
+curl http://127.0.0.1:8437/v1/devices/123/receipts \
+  -H "Authorization: Bearer $(cat tela-data/api-token)" \
+  -H "Idempotency-Key: sale-1001" \
+  -d '{
+    "type": "FiscalInvoice", "invoiceNo": "INV-1001", "currency": "USD", "taxInclusive": true,
+    "lines": [{"name": "Bread", "hsCode": "19059090", "price": "1.10", "quantity": "2", "taxId": 3}],
+    "payments": [{"type": "Cash", "amount": "2.20"}]
+  }'
+```
+
+The answer has the QR code text and the verification code to print. [`openapi.json`](crates/server/openapi.json) describes every call.
+
+The same can be done by hand. `tela help` lists all the commands:
 
 ```
 cargo run -p tela-fiscal -- register --device 123 --serial SN-1 --model-name Server --model-version v1

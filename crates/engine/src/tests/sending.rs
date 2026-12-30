@@ -22,6 +22,36 @@ fn received(fdms: &Direct) -> Vec<u32> {
 }
 
 #[test]
+fn a_device_knows_where_it_stands_without_a_connection() -> Result {
+    let folder = Folder::new()?;
+    let fdms = Direct::new()?;
+    let (engine, device) = open(&folder.database(), &TestClock::new())?;
+    assert_eq!(engine.registered()?, []);
+    let new = device.standing()?;
+    assert_eq!((new.day, new.last_global_no, new.waiting), (None, None, 0));
+    let opened = device.open_day()?;
+    device.submit(&key_of("1")?, &sale("INV-1")?)?;
+    let standing = device.standing()?;
+    let day = standing.day.ok_or("no day")?;
+    assert_eq!(
+        (day.day_no, day.opened_at),
+        (opened.day_no, opened.opened_at)
+    );
+    assert_eq!((day.state, day.max_hours), (DayState::Opened, 24));
+    assert_eq!(standing.last_global_no, Some(ReceiptGlobalNo::FIRST));
+    // The opening of the day waits as well.
+    assert_eq!((standing.waiting, standing.refused), (2, None));
+
+    device.send_next(&fdms)?;
+    fdms.0.fail_after(0, Fault::Refused(400, ""));
+    assert!(device.send_next(&fdms).is_err());
+    let standing = device.standing()?;
+    assert_eq!(standing.refused, Some(ReceiptGlobalNo::FIRST));
+    assert_eq!((standing.waiting, standing.blocked), (1, None));
+    Ok(())
+}
+
+#[test]
 fn two_days_are_sent_in_order_and_closed() -> Result {
     let folder = Folder::new()?;
     let clock = TestClock::new();

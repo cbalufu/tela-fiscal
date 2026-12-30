@@ -1,0 +1,1124 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Tela local API",
+    "version": "0.0.0",
+    "description": "Fiscal receipts for Zimbabwe's FDMS, from programs on the same machine. **For ZIMRA's test system only.** Not affiliated with or endorsed by ZIMRA.\n\nEvery call needs the token from the `api-token` file in Tela's folder. Web pages can't call this API. Money is always text, such as `\"10.00\"`. Ignore fields you don't know, because later versions can add some.",
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8437"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Check that Tela is running",
+        "responses": {
+          "200": {
+            "description": "It is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices": {
+      "post": {
+        "operationId": "registerDevice",
+        "summary": "Register a device",
+        "description": "Takes two calls: see `taxpayerTin`. After any failure, repeat it to carry on from where it stopped.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDevice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It is registered and ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/{deviceId}/status": {
+      "get": {
+        "operationId": "getStatus",
+        "summary": "See where a device stands",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "description": "The number ZIMRA gave the device.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where it stands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/{deviceId}/days": {
+      "post": {
+        "operationId": "openDay",
+        "summary": "Open a fiscal day",
+        "description": "Works during an outage too, but can then take up to a minute, because Tela first asks FDMS for the latest tax rates.",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "description": "The number ZIMRA gave the device.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It is open, and takes receipts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenedDay"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/{deviceId}/days/current/close": {
+      "post": {
+        "operationId": "closeDay",
+        "summary": "Close the fiscal day",
+        "description": "Everything has to be sent first, so `not_all_sent` means try again shortly.",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "description": "The number ZIMRA gave the device.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "FDMS has closed it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosedDay"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "FDMS is still checking it. Repeat the call every few seconds until it returns something else.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosingDay"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/{deviceId}/receipts": {
+      "post": {
+        "operationId": "submitReceipt",
+        "summary": "Issue an invoice, credit note or debit note",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "description": "The number ZIMRA gave the device.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "The app's own name for this receipt: 1 to 255 ASCII letters, digits or symbols. Save it before calling, and send the same one again after a timeout or any lost answer. The same key and content return the same receipt, never a second one.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReceipt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It is signed and saved, and can be printed. Tela sends it to FDMS by itself.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/{deviceId}/receipts/{receiptGlobalNo}": {
+      "get": {
+        "operationId": "getReceipt",
+        "summary": "Get a receipt and its state",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "description": "The number ZIMRA gave the device.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "receiptGlobalNo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/{deviceId}/receipts/{receiptGlobalNo}/send-again": {
+      "post": {
+        "operationId": "sendReceiptAgain",
+        "summary": "Send a refused receipt once more",
+        "description": "For a receipt in `needs_attention`, once the cause is fixed. It does nothing to any other receipt.",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "description": "The number ZIMRA gave the device.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "receiptGlobalNo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It will be sent, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "required": [
+          "status",
+          "version",
+          "environment"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test"
+            ],
+            "description": "Which of ZIMRA's systems this Tela works with."
+          }
+        }
+      },
+      "NewDevice": {
+        "type": "object",
+        "required": [
+          "deviceId",
+          "serialNo",
+          "modelName",
+          "modelVersion",
+          "activationKey"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "deviceId": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "The number ZIMRA gave the device."
+          },
+          "serialNo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "The fiscal serial number that ZIMRA has for the device."
+          },
+          "modelName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "As registered with ZIMRA."
+          },
+          "modelVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "activationKey": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 8,
+            "description": "The one-time key from ZIMRA. Tela doesn't store it."
+          },
+          "taxpayerTin": {
+            "type": "string",
+            "description": "The TIN of the taxpayer that the device belongs to. Leave it out the first time: the error then says who that is, and the key isn't used up. Show it to a person, and send their TIN here once they agree."
+          }
+        }
+      },
+      "Status": {
+        "type": "object",
+        "description": "Where the device stands, from Tela's own records. FDMS isn't asked, so it works offline.",
+        "required": [
+          "deviceId",
+          "environment",
+          "queue",
+          "clock",
+          "certificate",
+          "key"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "The device's number."
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test"
+            ]
+          },
+          "day": {
+            "type": "object",
+            "description": "The latest fiscal day. Left out if Tela has never opened one.",
+            "required": [
+              "fiscalDayNo",
+              "state",
+              "openedAt",
+              "maxHours"
+            ],
+            "properties": {
+              "fiscalDayNo": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 1,
+                "description": "Its number."
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "opened",
+                  "close_initiated",
+                  "close_failed",
+                  "closed"
+                ],
+                "description": "It takes receipts when `opened` or `close_failed`."
+              },
+              "openedAt": {
+                "type": "string",
+                "description": "When it was opened. Zimbabwean local time, with no time zone.",
+                "example": "2026-12-30T08:00:00"
+              },
+              "maxHours": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The most hours it may stay open. After that it takes no receipts, so close it in time."
+              }
+            }
+          },
+          "lastReceiptGlobalNo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "The last receipt issued. Left out if there is none."
+          },
+          "signingBlocked": {
+            "type": "string",
+            "description": "Why nothing can be signed. Left out if nothing is wrong."
+          },
+          "queue": {
+            "type": "object",
+            "description": "What is waiting to be sent. `problem` says why the last attempt failed.",
+            "required": [
+              "waiting"
+            ],
+            "properties": {
+              "waiting": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0,
+                "description": "How many messages FDMS doesn't have yet."
+              },
+              "refusedReceiptGlobalNo": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 1,
+                "description": "The receipt that FDMS refused. Nothing after it is sent until it is sorted out."
+              },
+              "problem": {
+                "$ref": "#/components/schemas/Error"
+              }
+            }
+          },
+          "clock": {
+            "type": "object",
+            "required": [
+              "now"
+            ],
+            "properties": {
+              "now": {
+                "type": "string",
+                "description": "The time on this machine. Zimbabwean local time, with no time zone.",
+                "example": "2026-12-30T08:00:00"
+              },
+              "secondsBehindFdms": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How far this machine's clock was behind FDMS's at the last answer. Negative if it is ahead. Left out until FDMS has answered. Warn if it is more than about 30 either way."
+              }
+            }
+          },
+          "certificate": {
+            "type": "object",
+            "required": [
+              "validTill",
+              "renewFrom",
+              "renewNow"
+            ],
+            "properties": {
+              "validTill": {
+                "type": "string",
+                "description": "The last moment it works. Zimbabwean local time, with no time zone.",
+                "example": "2026-12-30T08:00:00"
+              },
+              "renewFrom": {
+                "type": "string",
+                "description": "When to start renewing it. Zimbabwean local time, with no time zone.",
+                "example": "2026-12-30T08:00:00"
+              },
+              "renewNow": {
+                "type": "boolean",
+                "description": "Whether it is time to run `tela renew`, with no day open."
+              }
+            }
+          },
+          "key": {
+            "type": "object",
+            "required": [
+              "algorithm",
+              "protection"
+            ],
+            "properties": {
+              "algorithm": {
+                "type": "string",
+                "enum": [
+                  "ecdsa_p256",
+                  "rsa_2048"
+                ]
+              },
+              "protection": {
+                "type": "string",
+                "enum": [
+                  "hardware",
+                  "software"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "OpenedDay": {
+        "type": "object",
+        "required": [
+          "fiscalDayNo",
+          "openedAt"
+        ],
+        "properties": {
+          "fiscalDayNo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Its number."
+          },
+          "openedAt": {
+            "type": "string",
+            "description": "When it was opened. Zimbabwean local time, with no time zone.",
+            "example": "2026-12-30T08:00:00"
+          }
+        }
+      },
+      "ClosedDay": {
+        "type": "object",
+        "required": [
+          "state",
+          "fiscalDayNo"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "closed"
+            ]
+          },
+          "fiscalDayNo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "The day that was closed."
+          }
+        }
+      },
+      "ClosingDay": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "close_initiated"
+            ]
+          }
+        }
+      },
+      "NewReceipt": {
+        "type": "object",
+        "description": "A receipt to issue. Tela works out the date, tax, total and numbers. Amounts are negative on a credit note.",
+        "required": [
+          "type",
+          "invoiceNo",
+          "currency",
+          "taxInclusive",
+          "lines",
+          "payments"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "FiscalInvoice",
+              "CreditNote",
+              "DebitNote"
+            ]
+          },
+          "invoiceNo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "From the app. It must never repeat for the taxpayer."
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "example": "USD"
+          },
+          "taxInclusive": {
+            "type": "boolean",
+            "description": "Whether the lines already include tax."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewLine"
+            },
+            "minItems": 1
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            },
+            "minItems": 1
+          },
+          "buyer": {
+            "type": "object",
+            "required": [
+              "name",
+              "tin"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "tin": {
+                "type": "string",
+                "pattern": "^[0-9]{10}$"
+              }
+            }
+          },
+          "originalReceiptGlobalNo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Notes only, and required there: the invoice being changed, issued by the same device."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Notes only, and required there: why it is changed."
+          }
+        }
+      },
+      "NewLine": {
+        "type": "object",
+        "required": [
+          "name",
+          "quantity",
+          "taxId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "Sale",
+              "Discount"
+            ],
+            "default": "Sale",
+            "description": "A discount has the opposite sign to a sale."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "hsCode": {
+            "type": "string",
+            "pattern": "^([0-9]{4}|[0-9]{8})$",
+            "description": "Required if the taxpayer is registered for VAT."
+          },
+          "price": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]{1,6})?$",
+            "description": "The price of one. Leave it out when several are sold for one price.",
+            "example": "1.25"
+          },
+          "quantity": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]{1,6})?$",
+            "description": "Above zero, on a credit note too.",
+            "example": "2"
+          },
+          "total": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]{1,2})?$",
+            "description": "The line total. Can be left out if there is a price: Tela then rounds price times quantity.",
+            "example": "11.55"
+          },
+          "taxId": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "From the FDMS config. The rate comes from there too."
+          },
+          "taxCode": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{1,3}$",
+            "description": "Give one on every line or on none."
+          }
+        }
+      },
+      "Payment": {
+        "type": "object",
+        "required": [
+          "type",
+          "amount"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "Cash",
+              "Card",
+              "MobileWallet",
+              "Coupon",
+              "Credit",
+              "BankTransfer",
+              "Other"
+            ]
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]{1,2})?$",
+            "description": "How much was paid this way.",
+            "example": "11.55"
+          }
+        }
+      },
+      "Receipt": {
+        "type": "object",
+        "required": [
+          "state",
+          "fiscalDayNo",
+          "receiptCounter",
+          "receiptGlobalNo",
+          "receiptDate",
+          "currency",
+          "total",
+          "taxes",
+          "receiptHash",
+          "qrUrl",
+          "verificationCode"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "sending",
+              "accepted",
+              "accepted_with_errors",
+              "needs_attention"
+            ],
+            "description": "How far it has got with FDMS. It can be printed in any state."
+          },
+          "fiscalDayNo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Its fiscal day."
+          },
+          "receiptCounter": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Its place in the day."
+          },
+          "receiptGlobalNo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Its place in the life of the device."
+          },
+          "receiptDate": {
+            "type": "string",
+            "description": "The date it was signed with. Print this one. Zimbabwean local time, with no time zone.",
+            "example": "2026-12-30T08:00:00"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "total": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]{1,2})?$",
+            "description": "Negative on a credit note.",
+            "example": "11.55"
+          },
+          "taxes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "taxId",
+                "taxAmount",
+                "salesAmountWithTax"
+              ],
+              "properties": {
+                "taxId": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "taxCode": {
+                  "type": "string"
+                },
+                "taxPercent": {
+                  "type": "string",
+                  "description": "Left out when exempt.",
+                  "example": "15.50"
+                },
+                "taxAmount": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]+(\\.[0-9]{1,2})?$",
+                  "description": "The tax.",
+                  "example": "11.55"
+                },
+                "salesAmountWithTax": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]+(\\.[0-9]{1,2})?$",
+                  "description": "The sales with that tax, tax included.",
+                  "example": "11.55"
+                }
+              }
+            }
+          },
+          "receiptHash": {
+            "type": "string",
+            "description": "The hash that was signed, in base64."
+          },
+          "qrUrl": {
+            "type": "string",
+            "description": "The text for the QR code."
+          },
+          "verificationCode": {
+            "type": "string",
+            "description": "Print this under the QR code.",
+            "example": "4C8B-E276-6333-0417"
+          },
+          "fdms": {
+            "type": "object",
+            "description": "What FDMS said. Left out until it has the receipt.",
+            "required": [
+              "receiptId",
+              "problems"
+            ],
+            "properties": {
+              "receiptId": {
+                "type": "integer",
+                "format": "int64",
+                "description": "FDMS's own ID."
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "rule",
+                    "color"
+                  ],
+                  "properties": {
+                    "rule": {
+                      "type": "string",
+                      "example": "RCPT020"
+                    },
+                    "color": {
+                      "type": "string",
+                      "description": "`Red`, `Grey` or `Yellow`. All but yellow keep the day from closing."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "bad_request",
+              "invalid_json",
+              "invalid_value",
+              "idempotency_key_missing",
+              "unauthorized",
+              "host_not_allowed",
+              "origin_not_allowed",
+              "not_found",
+              "device_not_found",
+              "receipt_not_found",
+              "method_not_allowed",
+              "request_timeout",
+              "too_large",
+              "taxpayer_not_confirmed",
+              "device_exists",
+              "day_open_at_fdms",
+              "no_config",
+              "day_already_open",
+              "no_open_day",
+              "day_closing",
+              "day_close_failed",
+              "not_all_sent",
+              "signing_blocked",
+              "receipt_needs_attention",
+              "idempotency_key_reused",
+              "invoice_no_used",
+              "vat_status_changed",
+              "certificate_expired",
+              "receipt_refused",
+              "original_not_found",
+              "original_is_note",
+              "signing_failed",
+              "key_file_unusable",
+              "records_damaged",
+              "database_failed",
+              "internal",
+              "fdms_refused",
+              "fdms_unreadable",
+              "clock_wrong",
+              "too_busy",
+              "restart_needed",
+              "fdms_no_answer"
+            ],
+            "description": "This never changes for the same problem. Later versions can add more."
+          },
+          "message": {
+            "type": "string",
+            "description": "For people. It can change."
+          },
+          "rule": {
+            "type": "string",
+            "description": "The FDMS rule it would break.",
+            "example": "RCPT013"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "message"
+              ],
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "rule": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Everything wrong with a receipt, with `receipt_refused`."
+          },
+          "receiptGlobalNo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "The receipt it is about."
+          },
+          "fdmsStatus": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status FDMS answered with."
+          },
+          "fdmsCode": {
+            "type": "string",
+            "description": "FDMS's own error code, or empty if it gave none."
+          },
+          "taxpayer": {
+            "type": "object",
+            "description": "Who the device belongs to, with `taxpayer_not_confirmed`.",
+            "required": [
+              "name",
+              "tin",
+              "branch"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tin": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

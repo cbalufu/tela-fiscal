@@ -423,6 +423,18 @@ impl Transaction for SqliteTransaction<'_> {
         )
     }
 
+    fn registered(&mut self) -> Result<Vec<DeviceId>> {
+        let mut statement = self
+            .0
+            .prepare("SELECT device_id FROM registrations ORDER BY device_id")?;
+        let mut rows = statement.query([])?;
+        let mut devices = Vec::new();
+        while let Some(row) = rows.next()? {
+            devices.push(numbered(row, "device_id", DeviceId::new)?);
+        }
+        Ok(devices)
+    }
+
     fn add_certificate(&mut self, device: DeviceId, pem: &str) -> Result<()> {
         self.run(
             "INSERT INTO certificates (device_id, pem) VALUES (?1, ?2)",
@@ -633,6 +645,15 @@ impl Transaction for SqliteTransaction<'_> {
             Ok((row.get(0)?, Cents::new(row.get(1)?)))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn queue_length(&mut self, device: DeviceId) -> Result<u32> {
+        let length = self.first(
+            "SELECT COUNT(*) FROM queue WHERE device_id = ?1",
+            [device.get()],
+            |row| Ok(row.get(0)?),
+        )?;
+        Ok(length.unwrap_or(0))
     }
 
     fn queue_head(&mut self, device: DeviceId) -> Result<Option<QueueRow>> {

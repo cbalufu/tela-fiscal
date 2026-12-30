@@ -1,16 +1,21 @@
 //! What each command does.
 
 use std::error::Error;
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tela_fiscal_engine::core::{Currency, DeviceId, Signer};
 use tela_fiscal_engine::{
     ActivationKey, Connection, Device, DeviceCertificate, DeviceModel, Engine, EngineError,
-    Environment, Fdms, FdmsDay, FdmsRequest, Registrar, Registration, Server, SoftwareKey,
+    Environment, FdmsDay, IdempotencyKey, OpenError, Registrar, Registration, Server, SoftwareKey,
 };
 
+use crate::files::{self, make_private};
+use crate::service::{Service, Settings};
+use crate::setup::{self, Ready, key_file};
 use crate::terminal::Person;
+use crate::test_day::{self, close, send_all};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -27,6 +32,24 @@ Tela, for ZIMRA's TEST system only. Not affiliated with or endorsed by ZIMRA.
       --second-currency <code> to do the same in another currency too.
   tela renew --device <number>
       Renews the device certificate.
+
+  tela serve
+      Runs the local HTTP API for every device in the folder, and sends their
+      receipts. Programs on this machine can use it with the token that Tela
+      saves in the api-token file. Add --port <number> for a port other than
+      8437, and --passphrase-file <file> to start without anyone typing.
+
+  tela open-day --device <number>
+  tela submit --device <number> --file <receipt.json>
+      Issues a receipt and sends it. Doing it again with the same file returns
+      the same receipt.
+  tela close-day --device <number>
+  tela support-export --device <number> --output <file>
+      Writes a file to send to whoever helps you. It has no names, amounts,
+      taxpayer numbers, invoice numbers, keys or tokens.
+
+  Only one Tela can use a folder at a time, so stop `tela serve` before using
+  another command, or use the API.
 
   --folder <folder>   Where Tela keeps the device's key and records.
                       Without it, tela-data in the current folder.";
@@ -70,6 +93,30 @@ pub(crate) fn run(
             person,
             server,
         ),
+        "serve" => serve(
+            &Options::read(options, &["port", "passphrase-file", "folder"])?,
+            person,
+            server,
+        ),
+        "open-day" => open_day(
+            &Options::read(options, &["device", "folder"])?,
+            person,
+            server,
+        ),
+        "submit" => submit(
+            &Options::read(options, &["device", "file", "folder"])?,
+            person,
+            server,
+        ),
+        "close-day" => close_day(
+            &Options::read(options, &["device", "folder"])?,
+            person,
+            server,
+        ),
+        "support-export" => support_export(
+            &Options::read(options, &["device", "output", "folder"])?,
+            person,
+        ),
         "help" | "--help" | "-h" => {
             person.tell(HELP);
             Ok(())
@@ -89,7 +136,8 @@ impl<'a> Options<'a> {
         while let Some(argument) = rest.next() {
             let name = argument.strip_prefix("--").unwrap_or_default();
             let name = name.split('=').next().unwrap_or_default();
-            if name.contains("key") || name.contains("pass") {
+            let known = known.contains(&name);
+            if !known && (name.contains("key") || name.contains("pass")) {
                 return Err(
                     "never put a key or passphrase in a command: other programs can see it, and \
                      it stays in the history. Leave it out, and Tela asks for it. If the key was \
@@ -98,7 +146,7 @@ impl<'a> Options<'a> {
                 );
             }
             // Not repeated, for the same reason.
-            if !known.contains(&name) || argument.contains('=') {
+            if !known || argument.contains('=') {
                 return Err(
                     "there is an option that this command doesn't have; see `tela help`".into(),
                 );
@@ -135,8 +183,14 @@ impl<'a> Options<'a> {
     }
 }
 
-fn key_file(folder: &Path, device: DeviceId) -> PathBuf {
-    folder.join(format!("device-{device}.key"))
+/// Opens the database in a folder.
+fn open_engine(folder: &Path) -> Result<Engine> {
+    Engine::open(folder.join("tela.db")).map_err(|error| match error {
+        OpenError::InUse => "another Tela is using this folder. If it is `tela serve`, stop it \
+                             first, or use its API"
+            .into(),
+        error => error.into(),
+    })
 }
 
 fn register(
@@ -153,7 +207,7 @@ fn register(
     let device = registration.device;
     let folder = options.folder();
     make_private(&folder)?;
-    let engine = Engine::open(folder.join("tela.db"))?;
+    let engine = open_engine(&folder)?;
     let key_file = key_file(&folder, device);
     let place = server(registration.environment);
     let mut opened = None;
@@ -162,13 +216,8 @@ fn register(
         let signer = open_key(&key_file, person)?;
         let connection =
             Connection::to_server(&place, &registration, &certificate, Arc::clone(&signer))?;
-        let probe = FdmsRequest {
-            device,
-            operation: "GetStatus",
-            body: None,
-        };
-        if connection.call(&probe)?.status != 401 {
-            return finish(&engine, &registration, &certificate, signer, person, server);
+        if setup::still_accepted(&connection, device)? {
+            return finish(&engine, &registration, certificate, signer, person, &place);
         }
         person.tell(
             "ZIMRA no longer accepts this device's certificate, so it has to be registered again. \
@@ -212,39 +261,24 @@ fn register(
         certificate.name(),
         certificate.valid_till()
     ));
-    finish(&engine, &registration, &certificate, signer, person, server)
+    finish(&engine, &registration, certificate, signer, person, &place)
 }
 
 /// Makes the first call with the new certificate, and gets the device ready.
 fn finish(
     engine: &Engine,
     registration: &Registration,
-    certificate: &DeviceCertificate,
+    certificate: DeviceCertificate,
     signer: Arc<dyn Signer>,
     person: &mut dyn Person,
-    server: &dyn Fn(Environment) -> Server,
+    server: &Server,
 ) -> Result {
-    let connection = Connection::to_server(
-        &server(registration.environment),
-        registration,
-        certificate,
-        Arc::clone(&signer),
-    )?;
-    let device = match engine.device(registration.device, Arc::clone(&signer)) {
-        Err(EngineError::UnknownDevice(id)) => {
-            let last = engine
-                .add_device_from_fdms(id, &connection)
-                .map_err(explained)?;
-            if last.global_no.is_some() || last.day_no.is_some() {
-                person.tell(
-                    "This device has been used before. Tela continues after ZIMRA's last numbers.",
-                );
-            }
-            engine.device(id, signer)?
-        }
-        other => other?,
-    };
-    show(&device, &connection, certificate, person)
+    let (ready, last) =
+        setup::finish(engine, server, registration, certificate, signer).map_err(explained)?;
+    if last.is_some_and(|last| last.global_no.is_some() || last.day_no.is_some()) {
+        person.tell("This device has been used before. Tela continues after ZIMRA's last numbers.");
+    }
+    show(&ready.device, &ready.connection, &ready.certificate, person)
 }
 
 fn status(
@@ -252,8 +286,138 @@ fn status(
     person: &mut dyn Person,
     server: &dyn Fn(Environment) -> Server,
 ) -> Result {
-    let (_engine, device, certificate, connection) = open(options, person, server)?;
-    show(&device, &connection, &certificate, person)
+    let (_engine, ready) = open(options, person, server)?;
+    show(&ready.device, &ready.connection, &ready.certificate, person)
+}
+
+fn open_day(
+    options: &Options<'_>,
+    person: &mut dyn Person,
+    server: &dyn Fn(Environment) -> Server,
+) -> Result {
+    let (_engine, ready) = open(options, person, server)?;
+    let day = setup::open_day(&ready.device, &ready.connection).map_err(explained)?;
+    person.tell(&format!("Opened day {} at {}.", day.day_no, day.opened_at));
+    send_later(&ready, person);
+    Ok(())
+}
+
+fn submit(
+    options: &Options<'_>,
+    person: &mut dyn Person,
+    server: &dyn Fn(Environment) -> Server,
+) -> Result {
+    let json = std::fs::read(options.need("file")?)
+        .map_err(|error| format!("the receipt file can't be read: {error}"))?;
+    let receipt = crate::json::new_receipt(&json)?;
+    let (_engine, ready) = open(options, person, server)?;
+    // An invoice number is never used twice, so it can serve as the key.
+    let saved = ready
+        .device
+        .submit(&key_for(receipt.invoice_no.as_str())?, &receipt)?;
+    person.tell(&format!(
+        "Signed receipt {} for {} {}, dated {}.\n  {}\n  {}",
+        saved.global_no,
+        saved.currency,
+        saved.total,
+        saved.date,
+        saved.verification_code,
+        saved.qr_url
+    ));
+    send_later(&ready, person);
+    Ok(())
+}
+
+/// An invoice number can have spaces and accents, but a key can't.
+fn key_for(invoice_no: &str) -> Result<IdempotencyKey> {
+    let mut key = String::from("invoice-");
+    for byte in invoice_no.bytes() {
+        if byte.is_ascii_graphic() && byte != b'%' {
+            key.push(char::from(byte));
+        } else {
+            key.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(key.parse()?)
+}
+
+/// Sends what is waiting. What can't be sent now is safe, and goes next time.
+fn send_later(ready: &Ready, person: &mut dyn Person) {
+    if let Err(error) = send_all(&ready.device, &ready.connection, person) {
+        person.tell(&format!(
+            "Not everything has been sent to ZIMRA yet: {error}. It is saved, and Tela sends it \
+             the next time."
+        ));
+    }
+}
+
+fn close_day(
+    options: &Options<'_>,
+    person: &mut dyn Person,
+    server: &dyn Fn(Environment) -> Server,
+) -> Result {
+    let (_engine, ready) = open(options, person, server)?;
+    send_all(&ready.device, &ready.connection, person)?;
+    let day = close(&ready.device, &ready.connection, person)?;
+    person.tell(&format!("ZIMRA closed day {day}."));
+    Ok(())
+}
+
+/// Runs the API until something makes it stop.
+fn serve(
+    options: &Options<'_>,
+    person: &mut dyn Person,
+    server: &dyn Fn(Environment) -> Server,
+) -> Result {
+    let port = match options.get("port") {
+        Some(port) => port
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port != 0)
+            .ok_or("--port needs a number from 1 to 65535")?,
+        None => 8437,
+    };
+    let folder = options.folder();
+    make_private(&folder)?;
+    // First, so that a second service stops before it asks for anything.
+    let engine = open_engine(&folder)?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .map_err(|error| format!("port {port} can't be used: {error}"))?;
+    let passphrase = match options.get("passphrase-file") {
+        Some(path) => files::passphrase(Path::new(path), &folder)?,
+        None => person.ask_secret("Passphrase of the devices' keys")?,
+    };
+    let settings = Settings {
+        token: files::token(&folder)?,
+        folder: folder.clone(),
+        server: server(Environment::Test),
+        passphrase,
+        log: Arc::new(|text| eprintln!("tela: {text}")),
+    };
+    let (service, stopped) = Service::start(engine, settings)?;
+    person.tell(&format!(
+        "Tela is ready at http://127.0.0.1:{port}, for ZIMRA's TEST system only.\nPrograms need \
+         the token in {}.",
+        files::token_file(&folder).display()
+    ));
+    std::thread::Builder::new().spawn(move || service.listen(&listener))?;
+    let why = stopped.recv()?;
+    Err(format!("{why}. Start Tela again").into())
+}
+
+fn support_export(options: &Options<'_>, person: &mut dyn Person) -> Result {
+    let (id, folder) = (options.device()?, options.folder());
+    let output = Path::new(options.need("output")?);
+    let engine = open_existing(&folder)?;
+    let signer = open_key(&key_file(&folder, id), person)?;
+    let export = crate::support::export(&engine, id, signer)?;
+    files::write_private(output, export.as_bytes())
+        .map_err(|error| format!("the export can't be saved: {error}"))?;
+    person.tell(
+        "Saved. It has the numbers, dates and states of days and the latest receipts, and the \
+         rules that ZIMRA says they break. Look through it before you send it.",
+    );
+    Ok(())
 }
 
 fn test_day(
@@ -269,12 +433,12 @@ fn test_day(
         }
         currencies.push(second);
     }
-    let (engine, device, _, connection) = open(options, person, server)?;
-    let registration = engine.registration(device.id())?;
+    let (engine, ready) = open(options, person, server)?;
+    let registration = engine.registration(ready.device.id())?;
     if registration.is_none_or(|it| it.environment != Environment::Test) {
         return Err("this only runs on a device of ZIMRA's test system".into());
     }
-    crate::test_day::run(&device, &connection, &currencies, person)
+    test_day::run(&ready.device, &ready.connection, &currencies, person)
 }
 
 fn renew(
@@ -282,7 +446,10 @@ fn renew(
     person: &mut dyn Person,
     server: &dyn Fn(Environment) -> Server,
 ) -> Result {
-    let (engine, device, _, connection) = open(options, person, server)?;
+    let (engine, ready) = open(options, person, server)?;
+    let Ready {
+        device, connection, ..
+    } = ready;
     let status = device.fdms_status(&connection).map_err(explained)?;
     if status.day != FdmsDay::Closed {
         return Err("a fiscal day is open; close it before renewing the certificate".into());
@@ -307,35 +474,38 @@ fn renew(
     show(&device, &connection, &certificate, person)
 }
 
+const MISSING: &str = "the device is not registered in this folder; see `tela help`";
+
+/// Opens a database that must be there already.
+fn open_existing(folder: &Path) -> Result<Engine> {
+    if folder.join("tela.db").exists() {
+        open_engine(folder)
+    } else {
+        Err(MISSING.into())
+    }
+}
+
 /// Opens a device that is registered.
 fn open(
     options: &Options<'_>,
     person: &mut dyn Person,
     server: &dyn Fn(Environment) -> Server,
-) -> Result<(Engine, Device, DeviceCertificate, Connection)> {
-    const MISSING: &str = "the device is not registered in this folder; see `tela help`";
+) -> Result<(Engine, Ready)> {
     let (id, folder) = (options.device()?, options.folder());
-    let database = folder.join("tela.db");
-    if !database.exists() {
-        return Err(MISSING.into());
-    }
-    let engine = Engine::open(database)?;
-    let registration = engine.registration(id)?.ok_or(MISSING)?;
-    let certificate = engine.certificate(id)?.ok_or(MISSING)?;
-    let signer = open_key(&key_file(&folder, id), person)?;
-    let connection = Connection::to_server(
-        &server(registration.environment),
-        &registration,
-        &certificate,
-        Arc::clone(&signer),
-    )?;
-    let device = engine.device(id, signer).map_err(|error| match error {
+    let engine = open_existing(&folder)?;
+    let explain = |error| match error {
+        EngineError::NotRegistered(_) => MISSING.into(),
         EngineError::UnknownDevice(_) => {
             "registering didn't finish; run `tela register` again".into()
         }
         other => Box::<dyn Error>::from(other),
-    })?;
-    Ok((engine, device, certificate, connection))
+    };
+    // Before asking for the passphrase, which would be for nothing.
+    let (registration, _) = setup::registered(&engine, id).map_err(explain)?;
+    let signer = open_key(&key_file(&folder, id), person)?;
+    let ready =
+        setup::open(&engine, &server(registration.environment), id, signer).map_err(explain)?;
+    Ok((engine, ready))
 }
 
 /// Fetches the config and the status, which also proves that the certificate
@@ -395,18 +565,6 @@ fn clock(difference: Option<i64>) -> String {
 fn open_key(path: &Path, person: &mut dyn Person) -> Result<Arc<dyn Signer>> {
     let passphrase = person.ask_secret("Passphrase of the device's key")?;
     Ok(Arc::new(SoftwareKey::open(path, &passphrase)?))
-}
-
-/// Makes a folder that only its owner can open.
-fn make_private(folder: &Path) -> Result {
-    if folder.is_dir() {
-        return Ok(());
-    }
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    Ok(builder.create(folder)?)
 }
 
 /// Adds what FDMS's short answers usually mean.

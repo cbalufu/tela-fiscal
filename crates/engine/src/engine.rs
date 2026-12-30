@@ -114,6 +114,12 @@ impl Engine {
         self.shared.transact(|tx| Ok(tx.registration(device)?))
     }
 
+    /// Every device that was ever registered from this database, whether or not
+    /// registering finished.
+    pub fn registered(&self) -> Result<Vec<DeviceId>, EngineError> {
+        self.shared.transact(|tx| Ok(tx.registered()?))
+    }
+
     /// The device's latest certificate, if it has been registered.
     pub fn certificate(&self, device: DeviceId) -> Result<Option<DeviceCertificate>, EngineError> {
         let pem = self

@@ -1449,7 +1449,12 @@ name = "tela-fiscal"
 version = "0.0.0"
 dependencies = [
  "fake-fdms",
+ "getrandom 0.4.4",
+ "httparse",
  "rpassword",
+ "serde",
+ "serde_json",
+ "subtle",
  "tela-fiscal-engine",
  "zeroize",
 ]
