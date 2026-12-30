@@ -79,6 +79,8 @@ struct State {
     calls: Vec<String>,
     codes_in_text: bool,
     last_before: u32,
+    /// Whether `GetStatus` says so while there are no receipts here.
+    last_before_known: bool,
 }
 
 /// The server, for one device.
@@ -223,6 +225,7 @@ impl FakeFdms {
                 calls: Vec::new(),
                 codes_in_text: false,
                 last_before: 0,
+                last_before_known: false,
             }),
         }
     }
@@ -243,6 +246,15 @@ impl FakeFdms {
     /// as can happen after a day was closed by hand.
     pub fn used_before(&self, receipts: u32) {
         self.state().last_before = receipts;
+    }
+
+    /// The device closed this day before, and issued this many receipts.
+    /// `GetStatus` says so.
+    pub fn closed_before(&self, day_no: u32, receipts: u32) {
+        let mut state = self.state();
+        state.day_no = day_no;
+        state.last_before = receipts;
+        state.last_before_known = true;
     }
 
     /// Writes error codes inside a sentence from now on, with no `errorCode`.
@@ -521,6 +533,8 @@ impl State {
             }
             if let Some(last) = self.receipts.last() {
                 answer.insert("lastReceiptGlobalNo".to_owned(), json!(last.global_no));
+            } else if self.last_before_known {
+                answer.insert("lastReceiptGlobalNo".to_owned(), json!(self.last_before));
             }
             if let (Day::CloseFailed, Some(code)) = (self.day, self.closing_error) {
                 answer.insert("fiscalDayClosingErrorCode".to_owned(), json!(code));
