@@ -13,7 +13,7 @@ The first release of Tela, open-source fiscalisation middleware for Zimbabwe's F
 
 ## Tested against ZIMRA
 
-On 30 December 2026, Tela's command line registered a device on ZIMRA's test system and ran three whole fiscal days there, from Linux. ZIMRA accepted all twelve receipts without errors, and closed each day automatically.
+On 30 December 2026, Tela's command line registered a device on ZIMRA's test system and ran three whole fiscal days there. That was on Linux, built from the source and not from these downloads, which have the same code for signing and sending. ZIMRA accepted all twelve receipts without errors, and closed each day automatically.
 
 | Day | Currencies | Taxes |
 |---|---|---|
