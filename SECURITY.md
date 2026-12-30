@@ -1,6 +1,6 @@
 # Security
 
-Tela is not ready for real use, and no released version is supported yet.
+Tela is not ready for real use. It is for ZIMRA's test system only. Security fixes go into the latest release only.
 
 Report a vulnerability privately through [GitHub's reporting form](https://github.com/cbalufu/tela-fiscal/security/advisories/new). Do not open a public issue.
 

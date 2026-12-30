@@ -371,7 +371,7 @@ Moving a device to another machine also needs its key. A key held in hardware ca
 
 Tela creates and updates its own tables. Nobody has to write migrations for them.
 
-- Migrations are numbered, ship inside Tela and only go forward. Each supported database has its own set, with the same numbers. A released migration is never edited. Until `v0.1`, nothing is released, so the first one may still change.
+- Migrations are numbered, ship inside Tela and only go forward. Each supported database has its own set, with the same numbers. A released migration is never edited. `v0.1` is the first release.
 - `tela_info` records which migrations have run, with a checksum of each. Tela refuses to start if one has changed.
 - Tela **refuses to run on a schema newer than it knows**, so an old version can't damage newer data.
 - A migration runs in one transaction, except on MySQL. It compares every saved request and hash with those from before, and rolls back if any has changed.
