@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tela_fiscal_engine::core::{DeviceId, Signer};
+use tela_fiscal_engine::core::{DeviceId, ReceiptGlobalNo, Signer};
 use tela_fiscal_engine::{
     Connection, Device, DeviceCertificate, Engine, EngineError, Fdms, FdmsRequest, LastNumbers,
     OpenedDay, Registration, Server,
@@ -63,22 +63,31 @@ pub(crate) fn still_accepted(
 }
 
 /// Makes the first call with a new certificate, and gets the device ready. The
-/// numbers are there if the device is new here, and are the ones FDMS had.
+/// numbers are there if the device is new here, and are where it continues from:
+/// FDMS's, or `last_used` if that is higher.
 pub(crate) fn finish(
     engine: &Engine,
     server: &Server,
     registration: &Registration,
     certificate: DeviceCertificate,
     signer: Arc<dyn Signer>,
+    last_used: Option<ReceiptGlobalNo>,
 ) -> Result<(Ready, Option<LastNumbers>), EngineError> {
     let connection =
         Connection::to_server(server, registration, &certificate, Arc::clone(&signer))?;
     let (device, last) = match engine.device(registration.device, Arc::clone(&signer)) {
         Err(EngineError::UnknownDevice(id)) => {
-            let last = engine.add_device_from_fdms(id, &connection)?;
+            let last = engine.add_device_from_fdms(id, &connection, last_used)?;
             (engine.device(id, signer)?, Some(last))
         }
-        device => (device?, None),
+        device => {
+            let device = device?;
+            // Too late to skip numbers, and not to be ignored in silence.
+            if last_used > device.standing()?.last_global_no {
+                return Err(EngineError::DeviceExists(registration.device));
+            }
+            (device, None)
+        }
     };
     let ready = Ready {
         device,
@@ -89,12 +98,17 @@ pub(crate) fn finish(
 }
 
 /// Opens a day with FDMS's latest config. During an outage the last one saved
-/// has to do, because the shop must be able to open (§2.2).
+/// has to do, because the shop must be able to open (§2.2). A server that is
+/// too busy (408 and 429) is an outage too.
 pub(crate) fn open_day(device: &Device, connection: &Connection) -> Result<OpenedDay, EngineError> {
     match device.refresh_config(connection) {
         Ok(_) | Err(EngineError::NoAnswer(_)) => {}
-        Err(EngineError::FdmsRefused { status, .. }) if status >= 500 => {}
+        Err(EngineError::FdmsRefused {
+            status: 408 | 429 | 500..,
+            ..
+        }) => {}
         Err(error) => return Err(error),
     }
+    device.check_clock(connection);
     device.open_day()
 }

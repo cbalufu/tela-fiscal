@@ -5,10 +5,11 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tela_fiscal_engine::core::{Currency, DeviceId, Signer};
+use tela_fiscal_engine::core::{Currency, DeviceId, ReceiptGlobalNo, Signer};
 use tela_fiscal_engine::{
-    ActivationKey, Connection, Device, DeviceCertificate, DeviceModel, Engine, EngineError,
+    ActivationKey, Clock, Connection, Device, DeviceCertificate, DeviceModel, Engine, EngineError,
     Environment, FdmsDay, IdempotencyKey, OpenError, Registrar, Registration, Server, SoftwareKey,
+    SystemClock,
 };
 
 use crate::files::{self, make_private};
@@ -24,7 +25,9 @@ Tela, for ZIMRA's TEST system only. Not affiliated with or endorsed by ZIMRA.
 
   tela register --device <number> --serial <serial number>
                 --model-name <name> --model-version <version>
-      Registers a device. Asks for the activation key without showing it.
+      Registers a device. Asks for the activation key without showing it. If
+      other software used the device before, add --last-receipt <number> with
+      the last global number it issued: ZIMRA can report too low a number.
   tela status --device <number>
       Asks ZIMRA where the device stands.
   tela test-day --device <number>
@@ -73,7 +76,14 @@ pub(crate) fn run(
         "register" => register(
             &Options::read(
                 options,
-                &["device", "serial", "model-name", "model-version", "folder"],
+                &[
+                    "device",
+                    "serial",
+                    "model-name",
+                    "model-version",
+                    "last-receipt",
+                    "folder",
+                ],
             )?,
             person,
             server,
@@ -204,6 +214,15 @@ fn register(
         serial_no: options.need("serial")?.parse()?,
         model: DeviceModel::new(options.need("model-name")?, options.need("model-version")?)?,
     };
+    let last_used = match options.get("last-receipt") {
+        Some(no) => Some(
+            no.parse()
+                .ok()
+                .and_then(|no| ReceiptGlobalNo::new(no).ok())
+                .ok_or("--last-receipt needs the global number of a receipt")?,
+        ),
+        None => None,
+    };
     let device = registration.device;
     let folder = options.folder();
     make_private(&folder)?;
@@ -217,7 +236,15 @@ fn register(
         let connection =
             Connection::to_server(&place, &registration, &certificate, Arc::clone(&signer))?;
         if setup::still_accepted(&connection, device)? {
-            return finish(&engine, &registration, certificate, signer, person, &place);
+            return finish(
+                &engine,
+                &registration,
+                certificate,
+                signer,
+                last_used,
+                person,
+                &place,
+            );
         }
         person.tell(
             "ZIMRA no longer accepts this device's certificate, so it has to be registered again. \
@@ -261,7 +288,15 @@ fn register(
         certificate.name(),
         certificate.valid_till()
     ));
-    finish(&engine, &registration, certificate, signer, person, &place)
+    finish(
+        &engine,
+        &registration,
+        certificate,
+        signer,
+        last_used,
+        person,
+        &place,
+    )
 }
 
 /// Makes the first call with the new certificate, and gets the device ready.
@@ -270,13 +305,18 @@ fn finish(
     registration: &Registration,
     certificate: DeviceCertificate,
     signer: Arc<dyn Signer>,
+    last_used: Option<ReceiptGlobalNo>,
     person: &mut dyn Person,
     server: &Server,
 ) -> Result {
-    let (ready, last) =
-        setup::finish(engine, server, registration, certificate, signer).map_err(explained)?;
-    if last.is_some_and(|last| last.global_no.is_some() || last.day_no.is_some()) {
-        person.tell("This device has been used before. Tela continues after ZIMRA's last numbers.");
+    let (ready, last) = setup::finish(engine, server, registration, certificate, signer, last_used)
+        .map_err(explained)?;
+    if let Some(last) = last.filter(|last| last.global_no.is_some() || last.day_no.is_some()) {
+        person.tell(&format!(
+            "This device has been used before. Tela continues after receipt {} and day {}.",
+            number(last.global_no.map(|no| no.get())),
+            number(last.day_no.map(|no| no.get())),
+        ));
     }
     show(&ready.device, &ready.connection, &ready.certificate, person)
 }
@@ -311,6 +351,9 @@ fn submit(
         .map_err(|error| format!("the receipt file can't be read: {error}"))?;
     let receipt = crate::json::new_receipt(&json)?;
     let (_engine, ready) = open(options, person, server)?;
+    // Asks for the time as well. Without an answer, the receipt is still issued.
+    let _ = ready.device.fdms_status(&ready.connection);
+    ready.device.check_clock(&ready.connection);
     // An invoice number is never used twice, so it can serve as the key.
     let saved = ready
         .device
@@ -325,10 +368,23 @@ fn submit(
         saved.qr_url
     ));
     send_later(&ready, person);
+    warn(&ready.device, person)
+}
+
+/// Says so if the day has to be closed soon.
+fn warn(device: &Device, person: &mut dyn Person) -> Result {
+    let now = SystemClock.now().ok_or(EngineError::NoClock)?;
+    if let Some(day) = device.standing()?.day.filter(|day| day.closes_soon(now)) {
+        person.tell(&format!(
+            "Close day {} soon. It was opened at {}, and takes no receipts after {} hours.",
+            day.day_no, day.opened_at, day.max_hours
+        ));
+    }
     Ok(())
 }
 
-/// An invoice number can have spaces and accents, but a key can't.
+/// An invoice number can have spaces and accents, but a key can't. It can also
+/// be too long for one when written like this, and then its UTF-16 is used.
 fn key_for(invoice_no: &str) -> Result<IdempotencyKey> {
     let mut key = String::from("invoice-");
     for byte in invoice_no.bytes() {
@@ -338,7 +394,12 @@ fn key_for(invoice_no: &str) -> Result<IdempotencyKey> {
             key.push_str(&format!("%{byte:02X}"));
         }
     }
-    Ok(key.parse()?)
+    if let Ok(key) = key.parse() {
+        return Ok(key);
+    }
+    let units = invoice_no.encode_utf16();
+    let hex: String = units.map(|unit| format!("{unit:04X}")).collect();
+    Ok(format!("invoice16-{hex}").parse()?)
 }
 
 /// Sends what is waiting. What can't be sent now is safe, and goes next time.
@@ -546,7 +607,7 @@ fn show(
         certificate.renew_from(),
         clock(connection.clock_difference()),
     ));
-    Ok(())
+    warn(device, person)
 }
 
 /// Receipts dated far from ZIMRA's own time are marked as faulty.

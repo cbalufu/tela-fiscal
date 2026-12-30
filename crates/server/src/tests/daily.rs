@@ -39,7 +39,7 @@ fn a_day_can_be_run_by_hand() -> Result {
     assert_eq!(rig.fake.receipts().len(), 1);
 
     // Without a connection, the receipt is still issued.
-    rig.fake.fail_after(1, Fault::Refused(503, ""));
+    rig.fake.fail_after(2, Fault::Refused(503, ""));
     let (ok, screen) = rig.run(&submit(&rig, "INV-2")?, &[PASSPHRASE])?;
     assert!(ok && screen.contains("Signed receipt 2"), "{screen}");
     assert!(screen.contains("sends it the next time"), "{screen}");
@@ -47,6 +47,67 @@ fn a_day_can_be_run_by_hand() -> Result {
     let (ok, screen) = rig.run("close-day --device 321", &[PASSPHRASE])?;
     assert!(ok && screen.contains("closed day 1"), "{screen}");
     assert_eq!(rig.fake.receipts().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_day_opens_while_fdms_is_too_busy() -> Result {
+    for status in [408, 429, 503] {
+        let rig = registered()?;
+        rig.fdms.trouble(Trouble::Refused(status));
+        let (ok, screen) = rig.run("open-day --device 321", &[PASSPHRASE])?;
+        assert!(ok && screen.contains("Opened day 1"), "{status}: {screen}");
+    }
+    let rig = registered()?;
+    rig.fdms.trouble(Trouble::Refused(403));
+    assert!(!rig.run("open-day --device 321", &[PASSPHRASE])?.0);
+    Ok(())
+}
+
+#[test]
+fn nothing_is_signed_while_the_clock_is_far_ahead() -> Result {
+    let rig = registered()?;
+    rig.fdms.set_date("Thu, 01 Jan 1970 00:00:00 GMT");
+    let (ok, screen) = rig.run("open-day --device 321", &[PASSPHRASE])?;
+    assert!(!ok && screen.contains("ahead of ZIMRA's"), "{screen}");
+    // Behind is no reason to stop.
+    rig.fdms.set_date("Tue, 01 Jan 2999 00:00:00 GMT");
+    assert!(rig.run("open-day --device 321", &[PASSPHRASE])?.0);
+    let command = submit(&rig, "INV-1")?;
+    rig.fdms.set_date("Thu, 01 Jan 1970 00:00:00 GMT");
+    let (ok, screen) = rig.run(&command, &[PASSPHRASE])?;
+    assert!(!ok && screen.contains("ahead of ZIMRA's"), "{screen}");
+    assert_eq!(rig.fake.receipts().len(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_day_near_its_limit_is_mentioned() -> Result {
+    // Warns from the start.
+    let hours = r#""taxPayerDayMaxHrs": 24, "taxpayerDayEndNotificationHrs": 24"#;
+    let config = CONFIG.replace(r#""taxPayerDayMaxHrs": 24"#, hours);
+    let rig = Rig::with(&config, None)?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    assert!(rig.run("open-day --device 321", &[PASSPHRASE])?.0);
+    for command in [submit(&rig, "INV-1")?, "status --device 321".to_owned()] {
+        let (ok, screen) = rig.run(&command, &[PASSPHRASE])?;
+        assert!(ok && screen.contains("Close day 1 soon"), "{screen}");
+    }
+    Ok(())
+}
+
+#[test]
+fn any_invoice_number_can_be_submitted_twice() -> Result {
+    let rig = registered()?;
+    assert!(rig.run("open-day --device 321", &[PASSPHRASE])?.0);
+    for (no, invoice_no) in (1..).zip(["ዕ".repeat(50), "😀".repeat(25), "é".repeat(50)]) {
+        let command = submit(&rig, &invoice_no)?;
+        for _ in 0..2 {
+            let (ok, screen) = rig.run(&command, &[PASSPHRASE])?;
+            let signed = format!("Signed receipt {no} ");
+            assert!(ok && screen.contains(&signed), "{screen}");
+        }
+    }
     Ok(())
 }
 

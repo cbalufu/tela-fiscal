@@ -141,7 +141,7 @@ struct Public<'a> {
 
 impl Fdms for Public<'_> {
     fn call(&self, request: &FdmsRequest<'_>) -> Result<FdmsAnswer, String> {
-        self.http.send(&self.path, request.body)
+        self.http.send(&self.path, request.body, super::TIMEOUT)
     }
 }
 

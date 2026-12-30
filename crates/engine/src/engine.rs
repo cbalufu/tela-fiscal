@@ -83,12 +83,13 @@ impl Engine {
     /// fiscal day must be closed.
     ///
     /// If the device was used before and a day was closed by hand, FDMS can
-    /// report a lower receipt number than was used. Then use
-    /// [`Engine::add_device`] with the numbers from the client that issued them.
+    /// report a lower receipt number than was used. So give the last one that
+    /// the earlier client issued, if it is known: the higher of the two counts.
     pub fn add_device_from_fdms(
         &self,
         device: DeviceId,
         fdms: &dyn Fdms,
+        last_used: Option<ReceiptGlobalNo>,
     ) -> Result<LastNumbers, EngineError> {
         let status = fdms::status(fdms, device)?;
         if status.day != FdmsDay::Closed {
@@ -96,7 +97,7 @@ impl Engine {
         }
         let last = LastNumbers {
             day_no: status.last_day_no,
-            global_no: status.last_global_no,
+            global_no: status.last_global_no.max(last_used),
         };
         self.add_device(device, last)?;
         Ok(last)

@@ -135,6 +135,12 @@ pub enum EngineError {
     /// The device certificate has expired.
     #[error("the device certificate has expired")]
     CertificateExpired,
+    /// The machine's clock is this many seconds ahead of FDMS's. A receipt with
+    /// the wrong date can't be taken back.
+    #[error(
+        "this machine's clock is {0} seconds ahead of ZIMRA's; set it right before issuing receipts"
+    )]
+    ClockAhead(i64),
     /// The machine's clock gives no usable date.
     #[error("the clock can't be read")]
     NoClock,

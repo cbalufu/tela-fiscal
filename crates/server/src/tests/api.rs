@@ -72,6 +72,7 @@ struct Api {
     port: u16,
     token: String,
     log: Arc<Mutex<String>>,
+    service: Arc<Service>,
 }
 
 impl Api {
@@ -95,11 +96,13 @@ impl Api {
         let (service, _) = Service::start(engine, settings)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
-        std::thread::spawn(move || service.listen(&listener).ok());
+        let listening = Arc::clone(&service);
+        std::thread::spawn(move || listening.listen(&listener).ok());
         Ok(Self {
             port,
             token: token.to_string(),
             log,
+            service,
         })
     }
 
@@ -503,6 +506,60 @@ fn a_refused_receipt_waits_until_someone_sends_it_again() -> Result {
     assert_eq!(rig.fake.receipts().len(), 1);
     let nothing = api.post("/v1/devices/321/receipts/2/send-again", &Value::Null)?;
     assert_eq!(nothing.1["code"], "receipt_not_found");
+    Ok(())
+}
+
+#[test]
+fn a_receipt_that_fdms_marks_red_does_not_go_unnoticed() -> Result {
+    // It expects another key, so it finds every signature wrong.
+    let rig = Rig::with(CONFIG, Some(b"another key".to_vec()))?;
+    rig.fake.used_before(40);
+    let api = Api::start(&rig)?;
+    let device = json!({
+        "deviceId": 321, "serialNo": "SN-1", "modelName": "Server", "modelVersion": "v1",
+        "activationKey": KEY, "taxpayerTin": TIN, "lastReceiptGlobalNo": 40,
+    });
+    let (status, answer) = api.post("/v1/devices", &device)?;
+    assert_eq!(status, 200, "{answer}");
+    let (_, day) = api.post("/v1/devices/321/days", &Value::Null)?;
+    assert_eq!(day["fiscalDayNo"], 1);
+    let status = api.all_sent()?;
+    assert_eq!(status["day"]["faultyReceiptGlobalNos"], json!([]));
+    api.issue("a", &sale("INV-1"))?;
+    let status = api.all_sent()?;
+    assert_eq!(status["day"]["faultyReceiptGlobalNos"], json!([41]));
+    // It is logged just after it is saved.
+    let marked = "receipt 41 of device 321, but marked it Red RCPT020";
+    for _ in 0..100 {
+        if api
+            .log
+            .lock()
+            .map_err(|_| "the log broke")?
+            .contains(marked)
+        {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err("nothing in the log".into())
+}
+
+#[test]
+fn a_day_near_its_limit_gives_one_warning() -> Result {
+    let (_rig, api) = ready()?;
+    api.post("/v1/devices/321/days", &Value::Null)?;
+    let day = api.all_sent()?["day"].clone();
+    assert_eq!(day["closeSoon"], false);
+    let left = day["secondsLeft"].as_i64().ok_or("no time")?;
+    assert!((86_000..=86_400).contains(&left), "{left}");
+
+    let mut warned = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        api.service
+            .warn("2999-01-01T00:00:00".parse()?, &mut warned);
+    }
+    let log = api.log.lock().map_err(|_| "the log broke")?.clone();
+    assert_eq!(log.matches("Close it before 24 hours").count(), 1, "{log}");
     Ok(())
 }
 

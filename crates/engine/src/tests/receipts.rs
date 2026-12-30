@@ -258,6 +258,10 @@ fn config_changes_that_matter_stop_receipts() -> Result {
     device.save_config(&CONFIG.replace("00000004", "00000005"))?;
     let saved = column(&folder.database(), "SELECT response FROM config_history")?;
     assert_eq!(saved.len(), 4);
+    // A new address is saved, though Tela itself has no use for it (§9).
+    device.save_config(&CONFIG.replace(r#""street": "First""#, r#""street": "Second""#))?;
+    let saved = column(&folder.database(), "SELECT response FROM config_history")?;
+    assert_eq!(saved.len(), 5);
 
     let offline = CONFIG.replace("Online", "Offline");
     assert!(matches!(

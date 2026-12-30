@@ -193,7 +193,9 @@ impl From<EngineError> for ApiError {
             EngineError::OriginalIsNote(_) => Code::OriginalIsNote,
             EngineError::VatStatusChanged => Code::VatStatusChanged,
             EngineError::CertificateExpired => Code::CertificateExpired,
-            EngineError::NoClock | EngineError::ClockBehind(_) => Code::ClockWrong,
+            EngineError::NoClock | EngineError::ClockBehind(_) | EngineError::ClockAhead(_) => {
+                Code::ClockWrong
+            }
             EngineError::Sign(_) => Code::SigningFailed,
             EngineError::ChainBroken { .. } => Code::RecordsDamaged,
             EngineError::LockLost | EngineError::SaveUncertain(_) | EngineError::Stopped => {

@@ -28,6 +28,15 @@ Device registration, certificates and renewal, fiscal day open and close, receip
 
 Invoicing, stock, accounting, receipt layouts and printer drivers. Tela returns the data to print; the POS prints it.
 
+### Who decides what
+
+Agreed with the maintainer on 30 December 2026.
+
+- **Tela does what ZIMRA requires for a valid receipt:** checks, numbering, signing, sending, fiscal days, counters and certificates.
+- **The app decides the business side:** prices, products, customers, which tax applies, when to refund, and how receipts look.
+- **Tela never guesses for the app.** It refuses a bad receipt and says why. It doesn't quietly fix one, or issue a credit note by itself.
+- **The app closes the day.** Tela only warns when a day is close to ZIMRA's limit, as §9 requires.
+
 ## 2. Rules that must never break
 
 1. **One engine per fiscal device.** Two processes must never sign for the same device. Take the device lock (section 8.6) and refuse to start without it.
@@ -273,6 +282,8 @@ Validation failures never get a state, because they never get a number.
 - A receipt is marked `sending` before the call, and stays so until FDMS gives a final answer. An outage, a timeout or a refusal that isn't about the receipt doesn't change it, because FDMS may have it.
 - `needs_attention` means that FDMS refused the receipt itself: status 400, or `RCPT02`. Nothing after it is sent, because receipts can't be skipped (§9). Someone has to look at it, and can have the same bytes sent again.
 - **A lost answer to `openDay`** needs care. FDMS doesn't recognise a repeat, and answers `FISC01`. The engine then asks `getStatus` whether the day that is open is this one.
+- **FDMS's code isn't always in `errorCode`.** The earlier client has seen it only inside the message text, so the engine looks there too.
+- **A red or grey receipt is easy to miss**, because FDMS stores it and answers with success. `tela serve` logs it, and the status lists it until the day is closed.
 
 #### Closing a day
 
@@ -288,13 +299,15 @@ A day that was closed by hand in ZIMRA's portal is marked closed here too, as lo
 
 1. Take the device lock.
 2. Check the schema version (section 8.7), then the database, and recompute the chain for the current day.
-3. Before the first message is sent, compare the last global number and day number with `getStatus`. FDMS's numbers are compared with the last ones **sent**, not the last ones issued: a restored backup may already have used the missing numbers again. After a day closed by hand, FDMS can report a lower number than it has, so a lower one proves nothing.
+3. Before the first message is sent, compare the last global number and day number with `getStatus`. FDMS's numbers are compared with the last ones **sent**, not the last ones issued: a restored backup may already have used the missing numbers again. After a day closed by hand, FDMS can report a lower number than it has, so a lower one proves nothing. For the same reason, registering a device that other software used before can be given the last number it issued, and the higher of the two counts.
 4. **FDMS is ahead of the local database:** a backup was probably restored. Block signing and explain how to recover. The block is saved, so it outlasts a restart without a connection. It goes when the numbers agree.
 5. **The local database is ahead:** normal after an outage. Resume the queue.
 
 ### 8.4 Clock
 
 If the clock has not passed the last receipt's date, date the new one a second after it. Block signing if that would put it more than 60 seconds ahead of the clock. `core` does this in `receipt_date`. `Connection::clock_difference` compares it with FDMS's `Date` header at each answer. The app has to warn on large differences.
+
+**More than five minutes ahead of FDMS, Tela opens no day and issues no receipt.** A wrong date can't be taken back once it is signed, and once the clock is set right, nothing can be signed until real time has caught up. Before refusing, Tela asks FDMS for the time again. Without an answer it doesn't refuse, because a shop has to be able to sell offline. The limit is Tela's choice and can be changed: what FDMS allows is question 19.
 
 ### 8.5 Storage
 
@@ -447,7 +460,8 @@ If the answer in step 3 is lost, trying again with the same signing key is safe.
 `POST /receipts` requires an `Idempotency-Key` header. Money is sent as strings, such as `"10.00"`, never as JSON numbers.
 
 - **Sending** happens in the background, one thread for each device. After a failure it waits 2 seconds, then longer each time, up to a minute. A new receipt makes it try at once.
-- **Opening a day** asks FDMS for the latest config first. If FDMS doesn't answer or is down, the last one saved is used.
+- **Opening a day** asks FDMS for the latest config first. If FDMS doesn't answer or is down or too busy, the last one saved is used.
+- **A day near its limit** has `closeSoon` in the status, and `tela serve` logs it once. ZIMRA sets how many hours before the limit that is, in `taxpayerDayEndNotificationHrs`. The app shows it to the user, and closes the day.
 - **Closing a day** answers 202 while FDMS is still checking. The app repeats the call until the answer is something else.
 - **Registering** takes two calls. The first is refused with the taxpayer's name and TIN, and uses nothing up. The second repeats that TIN, which shows that someone looked.
 - **Status** comes from Tela's own records, so it works offline.
@@ -545,6 +559,7 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 | 16 | If the answer to `issueCertificate` is lost, does the old certificate still work? If not, the device is locked out until its activation is reset | Test environment |
 | 17 | Which TLS versions and ciphers does FDMS offer? Tela needs TLS 1.2 with ECDHE and AES-GCM or ChaCha20, or TLS 1.3, and FDMS must ask for the certificate during the handshake | Test environment |
 | 18 | Is the test environment's own certificate from an authority on Mozilla's list? | Test environment |
+| 19 | How far ahead of FDMS's clock can a receipt be dated? Tela stops at five minutes | Test environment |
 
 ### Evidence so far
 
@@ -563,8 +578,10 @@ None of this replaces running Tela itself against the test environment. "The ear
 | 9 | Open | The earlier client rounds halves away from zero, once per tax, and FDMS accepted its receipts. The difference FDMS tolerates was not measured | Does the same, and expects line totals to match exactly |
 | 11 | Open | Only the two rules, which contradict each other here | Refuses it, following RCPT025 |
 | 12 | Open | The earlier client requires ten digits. ZIMRA's sample invoices print eight, nine and ten | Requires ten |
+| 15 | Open | The product built on the earlier client signs them again in the next day, under the same global numbers. Tela never signs a saved receipt twice, so it doesn't | Leaves them in the queue |
 | 17 | Likely fine | The earlier client connects with Go's TLS, which also refuses to be asked for a certificate after the handshake. Go accepts some older ciphers that Tela doesn't | Offers TLS 1.2 and 1.3 |
 | 18 | Likely yes | The earlier client connects with the system's list of authorities and no extra one | Uses Mozilla's list |
+| 19 | Open | The product built on the earlier client refuses to sign when its clock is more than five minutes ahead. That limit is its own choice, not ZIMRA's | Does the same (section 8.4) |
 
 Settle 1 and 2 first. A wrong answer to either means rejected receipts or days that won't close.
 

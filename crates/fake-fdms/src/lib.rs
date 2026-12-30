@@ -77,6 +77,8 @@ struct State {
     faults: VecDeque<Option<Fault>>,
     fail_next_close: Option<&'static str>,
     calls: Vec<String>,
+    codes_in_text: bool,
+    last_before: u32,
 }
 
 /// The server, for one device.
@@ -219,6 +221,8 @@ impl FakeFdms {
                 faults: VecDeque::new(),
                 fail_next_close: None,
                 calls: Vec::new(),
+                codes_in_text: false,
+                last_before: 0,
             }),
         }
     }
@@ -233,6 +237,18 @@ impl FakeFdms {
     /// Makes the next close fail with one of the codes of §5.4.9.
     pub fn fail_next_close(&self, code: &'static str) {
         self.state().fail_next_close = Some(code);
+    }
+
+    /// The device issued this many receipts before. `GetStatus` doesn't say so,
+    /// as can happen after a day was closed by hand.
+    pub fn used_before(&self, receipts: u32) {
+        self.state().last_before = receipts;
+    }
+
+    /// Writes error codes inside a sentence from now on, with no `errorCode`.
+    /// The maintainer's earlier client has seen FDMS do so.
+    pub fn put_codes_in_text(&self) {
+        self.state().codes_in_text = true;
     }
 
     /// Closes the day as a person can in ZIMRA's portal.
@@ -257,6 +273,15 @@ impl FakeFdms {
         let operation = path.strip_prefix(&prefix).unwrap_or_default();
         state.calls.push(operation.to_owned());
         let fault = state.faults.pop_front().flatten();
+        let in_text = state.codes_in_text;
+        let problem = |status, code: &str| {
+            if in_text && !code.is_empty() {
+                let detail = format!("The request was refused ({code}).");
+                json!({"title": "Refused", "status": status, "detail": detail}).to_string()
+            } else {
+                problem(status, code)
+            }
+        };
         match fault {
             Some(Fault::Lost) => return None,
             Some(Fault::ServerError) => return Some((500, problem(500, ""))),
@@ -303,7 +328,8 @@ impl FakeFdms {
             .ok_or(MALFORMED)?;
 
         let mut problems = Vec::new();
-        let last_no = state.receipts.last().map_or(0, |last| last.global_no);
+        let last_no = state.receipts.last();
+        let last_no = last_no.map_or(state.last_before, |last| last.global_no);
         if Some(receipt.receipt_counter) != state.last_counter.checked_add(1) {
             problems.push(("RCPT011", "Red"));
         }

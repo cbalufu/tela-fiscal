@@ -618,6 +618,25 @@ impl Transaction for SqliteTransaction<'_> {
         Ok(receipts)
     }
 
+    fn marked_receipts(
+        &mut self,
+        device: DeviceId,
+        day: FiscalDayNo,
+    ) -> Result<Vec<(ReceiptGlobalNo, String)>> {
+        let mut statement = self.0.prepare(
+            "SELECT global_no, response FROM receipts
+                WHERE device_id = ?1 AND day_no = ?2 AND state = 'accepted_with_errors'
+                ORDER BY global_no",
+        )?;
+        let mut rows = statement.query(params![device.get(), day.get()])?;
+        let mut receipts = Vec::new();
+        while let Some(row) = rows.next()? {
+            let no = numbered(row, "global_no", ReceiptGlobalNo::new)?;
+            receipts.push((no, row.get("response")?));
+        }
+        Ok(receipts)
+    }
+
     fn invoice_no_used(&mut self, device: DeviceId, invoice_no: &InvoiceNo) -> Result<bool> {
         let found = self.first(
             "SELECT 1 FROM receipts WHERE device_id = ?1 AND invoice_no = ?2",

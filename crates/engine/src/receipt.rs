@@ -278,6 +278,14 @@ pub struct Acknowledgement {
     pub problems: Vec<FdmsProblem>,
 }
 
+impl Acknowledgement {
+    /// Whether FDMS won't close the day by itself because of this receipt.
+    pub fn stops_the_close(&self) -> bool {
+        let yellow = |problem: &FdmsProblem| problem.color.eq_ignore_ascii_case("yellow");
+        !self.problems.iter().all(yellow)
+    }
+}
+
 /// One rule that FDMS says a receipt breaks (§8.2.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FdmsProblem {

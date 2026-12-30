@@ -1,7 +1,7 @@
 //! Opening days and issuing receipts for one device.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tela_fiscal_core::{
     Cents, ChainLink, CounterKey, DayCounters, DeviceId, FiscalDayNo, LocalDateTime, OpenDay,
@@ -10,6 +10,7 @@ use tela_fiscal_core::{
 };
 
 use crate::config::DeviceConfig;
+use crate::connection::Connection;
 use crate::engine::Shared;
 use crate::error::EngineError;
 use crate::fdms::{self, Fdms, FdmsRequest, FdmsStatus};
@@ -26,7 +27,13 @@ pub struct Device {
     /// Held while talking to FDMS, so that messages go one at a time. True once
     /// FDMS's numbers have been compared with this database's.
     pub(crate) talking: Mutex<bool>,
+    /// How many seconds ahead the clock is, if that is too far to sign.
+    clock_ahead: Mutex<Option<i64>>,
 }
+
+/// How many seconds the clock may be ahead of FDMS's. Tela's own choice: what
+/// FDMS allows isn't known (question 19 in DESIGN.md).
+const MOST_AHEAD: i64 = 300;
 
 /// Where a device stands according to this database alone, so it also works
 /// without a connection.
@@ -45,7 +52,7 @@ pub struct Standing {
 }
 
 /// The latest fiscal day.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandingDay {
     /// Its number.
     pub day_no: FiscalDayNo,
@@ -55,6 +62,29 @@ pub struct StandingDay {
     pub state: DayState,
     /// The most hours it may stay open. After that it takes no receipts.
     pub max_hours: u32,
+    /// How many hours before that to warn people, as ZIMRA set it.
+    pub warn_hours: u32,
+    /// Its receipts that FDMS marked in a way that keeps it from closing. None
+    /// once it is closed.
+    pub faulty: Vec<ReceiptGlobalNo>,
+}
+
+impl StandingDay {
+    /// The seconds until it can't take receipts any more. Negative after that.
+    pub fn seconds_left(&self, now: LocalDateTime) -> i64 {
+        let open = now.seconds_since(self.opened_at);
+        seconds(self.max_hours).saturating_sub(open)
+    }
+
+    /// Whether people have to be told to close it now (§9). Tela never closes
+    /// it by itself.
+    pub fn closes_soon(&self, now: LocalDateTime) -> bool {
+        self.state != DayState::Closed && self.seconds_left(now) <= seconds(self.warn_hours)
+    }
+}
+
+fn seconds(hours: u32) -> i64 {
+    i64::from(hours).saturating_mul(3600)
 }
 
 impl Device {
@@ -78,6 +108,7 @@ impl Device {
             lock,
             signer,
             talking: Mutex::new(false),
+            clock_ahead: Mutex::new(None),
         })
     }
 
@@ -96,13 +127,9 @@ impl Device {
     pub fn save_config(&self, response: &str) -> Result<DeviceConfig, EngineError> {
         let config = DeviceConfig::from_response(response)?;
         self.transact(|tx| {
-            // FDMS gives each response its own ID, so only the parts Tela uses
-            // are compared.
-            let unchanged = match tx.latest_config(self.id)? {
-                Some(latest) => DeviceConfig::from_response(&latest.response)? == config,
-                None => false,
-            };
-            if !unchanged {
+            // Any change is kept, also in parts that Tela doesn't use (§9).
+            let latest = tx.latest_config(self.id)?;
+            if latest.is_none_or(|latest| content(&latest.response) != content(response)) {
                 tx.add_config(self.id, response)?;
             }
             Ok(())
@@ -132,11 +159,22 @@ impl Device {
             let day = match tx.latest_day(self.id)? {
                 Some(day) => {
                     let config = tx.config(self.id, day.config_id)?;
+                    let config = DeviceConfig::from_response(&config.response)?;
+                    let marked = if day.state == DayState::Closed {
+                        Vec::new()
+                    } else {
+                        tx.marked_receipts(self.id, day.day_no)?
+                    };
+                    let faulty = marked.into_iter().filter(|(_, response)| {
+                        fdms::acknowledgement(response).is_none_or(|it| it.stops_the_close())
+                    });
                     Some(StandingDay {
                         day_no: day.day_no,
                         opened_at: day.opened_at,
                         state: day.state,
-                        max_hours: DeviceConfig::from_response(&config.response)?.day_max_hours,
+                        max_hours: config.day_max_hours,
+                        warn_hours: config.day_warn_hours,
+                        faulty: faulty.map(|(no, _)| no).collect(),
                     })
                 }
                 None => None,
@@ -160,6 +198,21 @@ impl Device {
                 blocked: tx.blocked(self.id)?,
             })
         })
+    }
+
+    /// Compares the machine's clock with FDMS's. While it is more than five
+    /// minutes ahead, [`Device::open_day`] and [`Device::submit`] refuse, so call
+    /// this before them. It only asks FDMS if the clock looks wrong. Without an
+    /// answer nothing is refused, because a shop has to be able to sell offline.
+    pub fn check_clock(&self, connection: &Connection) {
+        let ahead = connection.clock_ahead(self.id, MOST_AHEAD);
+        *self.clock_ahead() = ahead;
+    }
+
+    fn clock_ahead(&self) -> MutexGuard<'_, Option<i64>> {
+        self.clock_ahead
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Opens a fiscal day. It works without a connection: the message to FDMS
@@ -340,6 +393,9 @@ impl Device {
         previous: Option<LocalDateTime>,
         certificate_valid_till: LocalDateTime,
     ) -> Result<LocalDateTime, EngineError> {
+        if let Some(ahead) = *self.clock_ahead() {
+            return Err(EngineError::ClockAhead(ahead));
+        }
         let now = self.shared.clock.now().ok_or(EngineError::NoClock)?;
         let date = receipt_date(now, previous)?;
         if date > certificate_valid_till {
@@ -428,6 +484,13 @@ impl Device {
             work(tx)
         })
     }
+}
+
+/// A getConfig response without the ID that FDMS gives to each answer.
+fn content(response: &str) -> Option<serde_json::Value> {
+    let mut content: serde_json::Value = serde_json::from_str(response).ok()?;
+    content.as_object_mut()?.remove("operationID");
+    Some(content)
 }
 
 /// The number after `last`, or the first one.

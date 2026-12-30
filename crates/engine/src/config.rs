@@ -11,6 +11,8 @@ pub struct DeviceConfig {
     pub fiscal: FiscalConfig,
     /// `taxPayerDayMaxHrs`: the longest a fiscal day may last.
     pub day_max_hours: u32,
+    /// `taxpayerDayEndNotificationHrs`: how long before that to warn people.
+    pub day_warn_hours: u32,
     /// The start of every QR code.
     pub qr_url: String,
     /// When the device certificate expires.
@@ -39,6 +41,8 @@ struct Response {
     device_operating_mode: String,
     #[serde(rename = "taxPayerDayMaxHrs")]
     day_max_hours: u32,
+    #[serde(rename = "taxpayerDayEndNotificationHrs")]
+    day_warn_hours: Option<u32>,
     applicable_taxes: Vec<Tax>,
     certificate_valid_till: String,
     qr_url: String,
@@ -97,6 +101,8 @@ impl DeviceConfig {
                 taxes,
             },
             day_max_hours: response.day_max_hours,
+            // FDMS always sends it. A warning isn't worth refusing the config for.
+            day_warn_hours: response.day_warn_hours.unwrap_or(2),
             qr_url: response.qr_url,
             certificate_valid_till: date_time(&response.certificate_valid_till)
                 .ok_or_else(|| unreadable("certificateValidTill"))?,
