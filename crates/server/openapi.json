@@ -506,6 +506,8 @@
               "state",
               "openedAt",
               "maxHours",
+              "secondsLeft",
+              "closeSoon",
               "faultyReceiptGlobalNos"
             ],
             "properties": {
@@ -534,6 +536,15 @@
                 "type": "integer",
                 "format": "int32",
                 "description": "The most hours it may stay open. After that it takes no receipts, so close it in time."
+              },
+              "secondsLeft": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How long until then. Negative if it has passed. Means nothing once the day is closed."
+              },
+              "closeSoon": {
+                "type": "boolean",
+                "description": "Whether to tell the user now to close the day, which ZIMRA requires. ZIMRA sets how many hours before the end that is. Tela never closes a day by itself."
               },
               "faultyReceiptGlobalNos": {
                 "type": "array",

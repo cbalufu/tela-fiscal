@@ -65,6 +65,21 @@ fn a_day_opens_while_fdms_is_too_busy() -> Result {
 }
 
 #[test]
+fn a_day_near_its_limit_is_mentioned() -> Result {
+    // Warns from the start.
+    let hours = r#""taxPayerDayMaxHrs": 24, "taxpayerDayEndNotificationHrs": 24"#;
+    let config = CONFIG.replace(r#""taxPayerDayMaxHrs": 24"#, hours);
+    let rig = Rig::with(&config, None)?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    assert!(rig.run("open-day --device 321", &[PASSPHRASE])?.0);
+    for command in [submit(&rig, "INV-1")?, "status --device 321".to_owned()] {
+        let (ok, screen) = rig.run(&command, &[PASSPHRASE])?;
+        assert!(ok && screen.contains("Close day 1 soon"), "{screen}");
+    }
+    Ok(())
+}
+
+#[test]
 fn any_invoice_number_can_be_submitted_twice() -> Result {
     let rig = registered()?;
     assert!(rig.run("open-day --device 321", &[PASSPHRASE])?.0);

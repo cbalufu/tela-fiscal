@@ -10,7 +10,9 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
-use tela_fiscal_engine::core::{DeviceId, KeyAlgorithm, KeyProtection, ReceiptGlobalNo, Signer};
+use tela_fiscal_engine::core::{
+    DeviceId, FiscalDayNo, KeyAlgorithm, KeyProtection, LocalDateTime, ReceiptGlobalNo, Signer,
+};
 use tela_fiscal_engine::{
     ActivationKey, Clock, Closing, DeviceModel, Engine, EngineError, Environment, IdempotencyKey,
     Registrar, Registration, SavedReceipt, Sent, Server, SoftwareKey, SystemClock,
@@ -27,6 +29,9 @@ type Result<T> = std::result::Result<T, ApiError>;
 /// How long to wait after a failed call to FDMS. It doubles up to the longest.
 const FIRST_PAUSE: Duration = Duration::from_secs(2);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+
+/// How often to check whether a day has to be closed soon.
+const WATCH: Duration = Duration::from_secs(60);
 
 /// Where messages for the operator go. They never hold buyer details or keys.
 pub(crate) type Log = Arc<dyn Fn(&str) + Send + Sync>;
@@ -144,6 +149,16 @@ impl Service {
                 .open(id)
                 .map_err(|error| format!("device {id} can't be opened: {error}"))?;
         }
+        let watcher = Arc::clone(&service);
+        std::thread::Builder::new().spawn(move || {
+            let mut warned = BTreeMap::new();
+            loop {
+                if let Some(now) = SystemClock.now() {
+                    watcher.warn(now, &mut warned);
+                }
+                std::thread::sleep(WATCH);
+            }
+        })?;
         Ok((service, stopped))
     }
 
@@ -394,6 +409,29 @@ impl Service {
         self.device(id).ok_or(Code::DeviceNotFound)?.status()
     }
 
+    /// Tells the operator, once for each day, that it has to be closed soon.
+    pub(crate) fn warn(&self, now: LocalDateTime, warned: &mut BTreeMap<DeviceId, FiscalDayNo>) {
+        let devices = self.devices.read().unwrap_or_else(PoisonError::into_inner);
+        let devices: Vec<_> = devices.values().cloned().collect();
+        for running in devices {
+            let device = &running.ready.device;
+            // The calls that use the device report a database that fails.
+            let Some(day) = device.standing().ok().and_then(|standing| standing.day) else {
+                continue;
+            };
+            if day.closes_soon(now) && warned.insert(device.id(), day.day_no) != Some(day.day_no) {
+                self.log(&format!(
+                    "Day {} of device {} has been open since {}. Close it before {} hours have \
+                     passed, because it takes no receipts after that.",
+                    day.day_no,
+                    device.id(),
+                    day.opened_at,
+                    day.max_hours
+                ));
+            }
+        }
+    }
+
     /// Tells the operator what FDMS found wrong with a receipt. Nothing else
     /// would, until the day doesn't close.
     fn log_marks(&self, id: DeviceId, receipt: &SavedReceipt) {
@@ -576,6 +614,8 @@ impl Running {
                 "state": day.state.as_str(),
                 "openedAt": day.opened_at.to_string(),
                 "maxHours": day.max_hours,
+                "secondsLeft": day.seconds_left(now),
+                "closeSoon": day.closes_soon(now),
                 "faultyReceiptGlobalNos": day.faulty.iter().map(|no| no.get()).collect::<Vec<_>>(),
             })
         });

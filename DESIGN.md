@@ -28,6 +28,15 @@ Device registration, certificates and renewal, fiscal day open and close, receip
 
 Invoicing, stock, accounting, receipt layouts and printer drivers. Tela returns the data to print; the POS prints it.
 
+### Who decides what
+
+Agreed with the maintainer on 30 December 2026.
+
+- **Tela does what ZIMRA requires for a valid receipt:** checks, numbering, signing, sending, fiscal days, counters and certificates.
+- **The app decides the business side:** prices, products, customers, which tax applies, when to refund, and how receipts look.
+- **Tela never guesses for the app.** It refuses a bad receipt and says why. It doesn't quietly fix one, or issue a credit note by itself.
+- **The app closes the day.** Tela only warns when a day is close to ZIMRA's limit, as §9 requires.
+
 ## 2. Rules that must never break
 
 1. **One engine per fiscal device.** Two processes must never sign for the same device. Take the device lock (section 8.6) and refuse to start without it.
@@ -449,7 +458,8 @@ If the answer in step 3 is lost, trying again with the same signing key is safe.
 `POST /receipts` requires an `Idempotency-Key` header. Money is sent as strings, such as `"10.00"`, never as JSON numbers.
 
 - **Sending** happens in the background, one thread for each device. After a failure it waits 2 seconds, then longer each time, up to a minute. A new receipt makes it try at once.
-- **Opening a day** asks FDMS for the latest config first. If FDMS doesn't answer or is down, the last one saved is used.
+- **Opening a day** asks FDMS for the latest config first. If FDMS doesn't answer or is down or too busy, the last one saved is used.
+- **A day near its limit** has `closeSoon` in the status, and `tela serve` logs it once. ZIMRA sets how many hours before the limit that is, in `taxpayerDayEndNotificationHrs`. The app shows it to the user, and closes the day.
 - **Closing a day** answers 202 while FDMS is still checking. The app repeats the call until the answer is something else.
 - **Registering** takes two calls. The first is refused with the taxpayer's name and TIN, and uses nothing up. The second repeats that TIN, which shows that someone looked.
 - **Status** comes from Tela's own records, so it works offline.

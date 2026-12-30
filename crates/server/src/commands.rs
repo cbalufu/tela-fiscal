@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use tela_fiscal_engine::core::{Currency, DeviceId, ReceiptGlobalNo, Signer};
 use tela_fiscal_engine::{
-    ActivationKey, Connection, Device, DeviceCertificate, DeviceModel, Engine, EngineError,
+    ActivationKey, Clock, Connection, Device, DeviceCertificate, DeviceModel, Engine, EngineError,
     Environment, FdmsDay, IdempotencyKey, OpenError, Registrar, Registration, Server, SoftwareKey,
+    SystemClock,
 };
 
 use crate::files::{self, make_private};
@@ -364,6 +365,18 @@ fn submit(
         saved.qr_url
     ));
     send_later(&ready, person);
+    warn(&ready.device, person)
+}
+
+/// Says so if the day has to be closed soon.
+fn warn(device: &Device, person: &mut dyn Person) -> Result {
+    let now = SystemClock.now().ok_or(EngineError::NoClock)?;
+    if let Some(day) = device.standing()?.day.filter(|day| day.closes_soon(now)) {
+        person.tell(&format!(
+            "Close day {} soon. It was opened at {}, and takes no receipts after {} hours.",
+            day.day_no, day.opened_at, day.max_hours
+        ));
+    }
     Ok(())
 }
 
@@ -591,7 +604,7 @@ fn show(
         certificate.renew_from(),
         clock(connection.clock_difference()),
     ));
-    Ok(())
+    warn(device, person)
 }
 
 /// Receipts dated far from ZIMRA's own time are marked as faulty.

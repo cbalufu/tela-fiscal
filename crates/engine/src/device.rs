@@ -55,9 +55,29 @@ pub struct StandingDay {
     pub state: DayState,
     /// The most hours it may stay open. After that it takes no receipts.
     pub max_hours: u32,
+    /// How many hours before that to warn people, as ZIMRA set it.
+    pub warn_hours: u32,
     /// Its receipts that FDMS marked in a way that keeps it from closing. None
     /// once it is closed.
     pub faulty: Vec<ReceiptGlobalNo>,
+}
+
+impl StandingDay {
+    /// The seconds until it can't take receipts any more. Negative after that.
+    pub fn seconds_left(&self, now: LocalDateTime) -> i64 {
+        let open = now.seconds_since(self.opened_at);
+        seconds(self.max_hours).saturating_sub(open)
+    }
+
+    /// Whether people have to be told to close it now (§9). Tela never closes
+    /// it by itself.
+    pub fn closes_soon(&self, now: LocalDateTime) -> bool {
+        self.state != DayState::Closed && self.seconds_left(now) <= seconds(self.warn_hours)
+    }
+}
+
+fn seconds(hours: u32) -> i64 {
+    i64::from(hours).saturating_mul(3600)
 }
 
 impl Device {
@@ -131,6 +151,7 @@ impl Device {
             let day = match tx.latest_day(self.id)? {
                 Some(day) => {
                     let config = tx.config(self.id, day.config_id)?;
+                    let config = DeviceConfig::from_response(&config.response)?;
                     let marked = if day.state == DayState::Closed {
                         Vec::new()
                     } else {
@@ -143,7 +164,8 @@ impl Device {
                         day_no: day.day_no,
                         opened_at: day.opened_at,
                         state: day.state,
-                        max_hours: DeviceConfig::from_response(&config.response)?.day_max_hours,
+                        max_hours: config.day_max_hours,
+                        warn_hours: config.day_warn_hours,
                         faulty: faulty.map(|(no, _)| no).collect(),
                     })
                 }
