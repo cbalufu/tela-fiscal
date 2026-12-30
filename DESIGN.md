@@ -30,7 +30,7 @@ Invoicing, stock, accounting, receipt layouts and printer drivers. Tela returns 
 
 ## 2. Rules that must never break
 
-1. **One engine per fiscal device.** Two processes must never sign for the same device. Take an exclusive lock and refuse to start without it.
+1. **One engine per fiscal device.** Two processes must never sign for the same device. Take the device lock (section 8.6) and refuse to start without it.
 2. **Save before sending.** A receipt is numbered, signed and committed to disk in one transaction before any network call.
 3. **Never reuse or skip a receipt number.**
 4. **Never re-sign or alter a saved receipt.** ECDSA signatures can differ each time, and the QR code depends on the signature. Retries send the stored bytes.
@@ -64,7 +64,9 @@ The command is `tela`. The same program is also installed as `tela-fiscal`; use 
 |---|---|
 | HTTP server | `axum` |
 | HTTP client and TLS | `reqwest` or `hyper` with `rustls` |
-| Storage | SQLite through `rusqlite` by default, replaceable (section 8.5) |
+| Storage, SQLite | `rusqlite` |
+| Storage, Postgres | `tokio-postgres` |
+| Storage, SQL Server | **OPEN:** `tiberius` or `mssql-tds`, see section 8.5 |
 | Decimals | `rust_decimal` |
 | Hashing and P-256 | `sha2`, `md-5`, `p256` |
 | CSR and certificates | `x509-cert` or `rcgen` |
@@ -240,7 +242,7 @@ Validation failures never get a state, because they never get a number.
 ### 8.3 Starting up
 
 1. Take the device lock.
-2. Check the database and recompute the chain for the current day.
+2. Check the schema version (section 8.7), then the database, and recompute the chain for the current day.
 3. If online, compare the last global number and day number with `getStatus`.
 4. **FDMS is ahead of the local database:** a backup was probably restored. Block signing and explain how to recover.
 5. **The local database is ahead:** normal after an outage. Resume the queue.
@@ -251,21 +253,69 @@ If the clock has not passed the last receipt's date, date the new one a second a
 
 ### 8.5 Storage
 
-The engine reaches storage through one interface, so whoever builds on Tela can use another database. SQLite is the default and the only one that ships in version 1. It needs nothing installed and works offline.
+The engine reaches storage through one internal interface. Tela supports a fixed set of databases, built in this order:
 
-Any other database has to keep the same rules:
+| Database | For | Status |
+|---|---|---|
+| SQLite | One till, server or phone. Needs nothing installed and works offline | Default, built first |
+| Postgres | A hosted Tela, or a business that already runs it | Second |
+| Microsoft SQL Server | A business that already runs it | Third |
+| MySQL or MariaDB | | **OPEN:** undecided. MySQL commits each table change as it is made, so a failed migration can't simply be rolled back |
 
-- **Save before sending.** Everything in step 4 of section 8.1 is saved in one transaction, or none of it is. Once saved, it survives a crash or power cut.
-- **No repeats.** The database itself refuses a second receipt with the same global number, or the same idempotency key, for one device.
-- **One engine per device.** The device lock covers every machine that can reach the database. An engine that has lost the lock can no longer save, even if it hasn't noticed.
+A till that has to work offline should use SQLite. With a server database, losing the connection to it stops signing.
+
+Every database has to keep these rules. One shared set of tests checks them and runs against each supported database:
+
+- **Save before sending.** Everything in step 4 of section 8.1 is saved in one transaction, or none of it is. Once saved, it survives a crash or power cut, so settings that confirm a save before it is on disk are not allowed.
+- **No repeats.** The database itself refuses a second receipt with the same global number, or the same idempotency key, for one device. Keys are compared byte by byte, because SQL Server usually ignores upper and lower case.
 - **Saved receipts don't change.** Only their state and FDMS's response are updated.
 - **If the database can't be reached, stop signing.** Never fall back to memory or a second store.
 
-One shared set of tests checks these rules, and every database has to pass it, SQLite included.
+**Tela's tables:** `tela_info`, `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt.
 
-The default uses SQLite in WAL mode with full sync. Tables: `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt.
+- SQLite uses a file of its own, in WAL mode with full sync.
+- On Postgres and SQL Server, the tables sit in a schema named `tela`. They can share a database with the app, but Tela never reads or changes anything outside its schema, and its login needs no rights there. Apps use the API and never write to Tela's tables.
+- Connections to another machine are encrypted, and the server's certificate is checked. Never log the database password.
 
-Schema upgrades back up the database first and check the chain afterwards.
+**SQL Server crate.** Choose when that work starts. As of December 2026:
+
+- `tiberius` 0.13 (September 2026) is widely used, works with `rustls` and is tested on SQL Server 2017 to 2022. It was its first release in two years.
+- `mssql-tds` 0.5 (November 2026) comes from Microsoft. It is new and changing quickly, and needs OpenSSL on Linux.
+- `tiberius` needs TCP, which SQL Server Express leaves off by default. The setup guide has to cover this.
+
+### 8.6 Device lock
+
+A file lock works only on one machine. On a server database, two machines could try to run the same device, so the lock is kept in the database:
+
+1. The device's row in `devices` holds the engine's ID, an expiry time and a **lock number**.
+2. An engine takes the lock only if it is free or has expired, and adds one to the lock number. It then renews the lock regularly. Expiry uses the database's clock, never the machine's.
+3. Every transaction that saves something for the device first checks that the lock number is still its own, and holds that row until it commits. If the number has changed, nothing is saved and the engine stops signing.
+
+Step 3 is what keeps numbers safe. An engine that froze and woke up after another took over can't save a receipt, whatever it believes. Before sending from the queue it renews the lock. If both still send the same receipt, they send the same saved bytes, as in any retry.
+
+SQLite uses the same lock number, plus an operating system file lock.
+
+Moving a device to another machine also needs its key. A key held in hardware can't move (section 9).
+
+### 8.7 Migrations
+
+Tela creates and updates its own tables. Nobody has to write migrations for them.
+
+- Migrations are numbered, ship inside Tela and only go forward. Each supported database has its own set, with the same numbers. A released migration is never edited.
+- `tela_info` records which migrations have run, with a checksum of each. Tela refuses to start if one has changed.
+- Tela **refuses to run on a schema newer than it knows**, so an old version can't damage newer data.
+- A migration runs in one transaction. It recomputes the chain before committing, and rolls back if the chain or any saved receipt has changed.
+- It runs only when no engine holds a device lock, and raises every lock number, so an engine from before the migration can't save afterwards.
+
+| | SQLite | Postgres and SQL Server |
+|---|---|---|
+| When it runs | When Tela starts | Only when someone runs `tela migrate`. Until then, Tela refuses to start |
+| Backup | Tela copies the database first | The operator makes it. `tela migrate` asks them to confirm |
+| Login | Not needed | Can be a separate one, so the everyday login can't change tables |
+
+Tela doesn't back up a server database itself. It may hold the app's data too, and backing it up needs rights that Tela shouldn't have.
+
+**Restoring a backup is risky on any database.** Receipts signed since the backup are lost, but FDMS may already have them. Switching to a replica that was behind has the same effect. Section 8.3 catches this when online and blocks signing, so check with FDMS before signing again after a restore or switch.
 
 ## 9. Keys and certificates
 
@@ -363,11 +413,13 @@ Property that must always hold: **after any crash, timeout or retry, there are n
 1. **Core.** Both clean vectors pass, along with QR and counter tests.
 2. **Android check.** Sign one receipt on a phone in airplane mode; the hash matches desktop. This proves the mobile route early.
 3. **Test environment.** Register, open, submit an invoice and a credit note, close cleanly. Settles most OPEN items and gives new vectors.
-4. **Service.** API, queue, recovery, fake FDMS, crash tests.
+4. **Service.** API, SQLite storage, queue, recovery, fake FDMS, crash tests.
 5. **`v0.1` public release.** Test environment only, clearly labelled.
 6. **Android**, with Keystore.
 7. **Offline mode**, Windows TPM, iOS.
 8. **`v1.0`** after real use by outside testers.
+
+Postgres, then SQL Server, come after `v0.1` and don't hold up the other milestones.
 
 ZIMRA still has to approve sample documents before a taxpayer goes live. Using Tela is not approval.
 
