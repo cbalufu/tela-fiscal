@@ -128,6 +128,48 @@
         }
       }
     },
+    "/v1/devices/{deviceId}/config": {
+      "get": {
+        "operationId": "getConfig",
+        "summary": "Get the tax rates and the seller's details",
+        "description": "What ZIMRA has on record, to choose each line's `taxId` from and to print on receipts. FDMS isn't asked, so it works offline. A day keeps what it was opened with, so ask again after opening each one.",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "description": "The number ZIMRA gave the device.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What receipts are checked against now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Config"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/devices/{deviceId}/days": {
       "post": {
         "operationId": "openDay",
@@ -658,6 +700,127 @@
           }
         }
       },
+      "Config": {
+        "type": "object",
+        "description": "From ZIMRA's config for the device. A detail that ZIMRA didn't send is left out.",
+        "required": [
+          "deviceId",
+          "seller",
+          "taxes",
+          "verificationUrl"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "The device's number. ZIMRA requires it on receipts."
+          },
+          "deviceSerialNo": {
+            "type": "string",
+            "description": "The device's serial number. ZIMRA requires it on receipts."
+          },
+          "fiscalDayNo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "The unclosed fiscal day that this holds for. Left out if there is none: the next day may then get newer rates and details."
+          },
+          "seller": {
+            "type": "object",
+            "description": "Who the receipts are from.",
+            "required": [
+              "tin",
+              "address"
+            ],
+            "properties": {
+              "tin": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "description": "The legal name."
+              },
+              "vatNumber": {
+                "type": "string",
+                "description": "Left out if the seller isn't registered for VAT. Tela then refuses invoices with a tax above 0%."
+              },
+              "branchName": {
+                "type": "string",
+                "description": "The branch or trade name. ZIMRA wants it printed if it differs from `name`."
+              },
+              "address": {
+                "type": "object",
+                "description": "The branch's address. ZIMRA wants house number, street, city and province, in that order.",
+                "properties": {
+                  "houseNo": {
+                    "type": "string"
+                  },
+                  "street": {
+                    "type": "string"
+                  },
+                  "city": {
+                    "type": "string"
+                  },
+                  "district": {
+                    "type": "string"
+                  },
+                  "province": {
+                    "type": "string"
+                  }
+                }
+              },
+              "phoneNo": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              }
+            }
+          },
+          "taxes": {
+            "type": "array",
+            "description": "Every tax that ZIMRA lists for the seller, including any that aren't valid yet or any more. The app decides which one applies to a line.",
+            "items": {
+              "type": "object",
+              "required": [
+                "taxId",
+                "validFrom"
+              ],
+              "properties": {
+                "taxId": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "What to send as the `taxId` of a line. It can be listed more than once, with different dates."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "ZIMRA's name for it."
+                },
+                "taxPercent": {
+                  "type": "string",
+                  "description": "Left out when exempt, which isn't the same as 0%.",
+                  "example": "15.50"
+                },
+                "validFrom": {
+                  "type": "string",
+                  "description": "The first day it can be used.",
+                  "example": "2026-01-01"
+                },
+                "validTill": {
+                  "type": "string",
+                  "description": "The last day it can be used. Left out if none is set.",
+                  "example": "2026-12-31"
+                }
+              }
+            }
+          },
+          "verificationUrl": {
+            "type": "string",
+            "description": "Where a buyer can check a receipt by hand. ZIMRA requires it on receipts, beside the verification code. The QR code needs a receipt's own `qrUrl` instead."
+          }
+        }
+      },
       "OpenedDay": {
         "type": "object",
         "required": [
@@ -844,7 +1007,7 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0,
-            "description": "From the FDMS config. The rate comes from there too."
+            "description": "One of the `taxes` in the device's config. The rate comes from there too."
           },
           "taxCode": {
             "type": "string",

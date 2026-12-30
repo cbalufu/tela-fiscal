@@ -4,10 +4,10 @@ use core::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use tela_fiscal_engine::core::{
-    Buyer, InvalidValue, LineKind, LinePrices, Payment, Price, Quantity, ReceiptGlobalNo,
-    ReceiptLine, ReceiptType, TaxId,
+    Buyer, DeviceId, FiscalDayNo, InvalidValue, LineKind, LinePrices, Payment, Price, Quantity,
+    ReceiptGlobalNo, ReceiptLine, ReceiptType, TaxId,
 };
-use tela_fiscal_engine::{Change, NewReceipt, NewReceiptKind, SavedReceipt};
+use tela_fiscal_engine::{Change, ConfigInUse, NewReceipt, NewReceiptKind, SavedReceipt};
 
 use crate::problem::{ApiError, Code};
 
@@ -268,6 +268,107 @@ impl From<&SavedReceipt> for Issued {
                     })
                     .collect(),
             }),
+        }
+    }
+}
+
+/// What an app needs from FDMS's config to build and print a receipt. What
+/// FDMS didn't send is left out.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Config {
+    device_id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_serial_no: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fiscal_day_no: Option<u32>,
+    seller: Seller,
+    taxes: Vec<ListedTax>,
+    verification_url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Seller {
+    tin: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vat_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch_name: Option<String>,
+    address: Address,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phone_no: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Address {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    house_no: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    street: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    city: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    district: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    province: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedTax {
+    tax_id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// Left out when exempt, as on a receipt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tax_percent: Option<String>,
+    valid_from: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    valid_till: Option<String>,
+}
+
+impl Config {
+    pub(crate) fn new(device: DeviceId, in_use: ConfigInUse) -> Self {
+        let ConfigInUse { day_no, config } = in_use;
+        let seller = config.seller;
+        let address = seller.address;
+        Self {
+            device_id: device.get(),
+            device_serial_no: config.device_serial_no,
+            fiscal_day_no: day_no.map(FiscalDayNo::get),
+            seller: Seller {
+                tin: config.fiscal.seller_tin,
+                name: seller.name,
+                vat_number: seller.vat_number,
+                branch_name: seller.branch_name,
+                address: Address {
+                    house_no: address.house_no,
+                    street: address.street,
+                    city: address.city,
+                    district: address.district,
+                    province: address.province,
+                },
+                phone_no: seller.phone_no,
+                email: seller.email,
+            },
+            taxes: config
+                .taxes
+                .into_iter()
+                .map(|listed| ListedTax {
+                    tax_id: listed.tax.id.get(),
+                    name: listed.name,
+                    tax_percent: listed.tax.percent.map(|percent| percent.to_string()),
+                    valid_from: listed.tax.valid_from.to_string(),
+                    valid_till: listed.tax.valid_till.map(|date| date.to_string()),
+                })
+                .collect(),
+            verification_url: config.qr_url,
         }
     }
 }

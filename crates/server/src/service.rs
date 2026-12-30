@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
 use tela_fiscal_engine::core::{
@@ -20,7 +20,7 @@ use tela_fiscal_engine::{
 use zeroize::Zeroizing;
 
 use crate::http::{self, Request, Response};
-use crate::json::{Issued, new_receipt};
+use crate::json::{Config, Issued, new_receipt};
 use crate::problem::{ApiError, Code};
 use crate::setup::{self, Ready, key_file};
 
@@ -77,6 +77,7 @@ pub(crate) enum Action {
     Health,
     Register,
     Status,
+    Config,
     OpenDay,
     CloseDay,
     Submit,
@@ -85,10 +86,11 @@ pub(crate) enum Action {
 }
 
 /// Every address, as it is written in the OpenAPI file.
-pub(crate) const ROUTES: [(&str, &str, Action); 8] = [
+pub(crate) const ROUTES: [(&str, &str, Action); 9] = [
     ("GET", "/v1/health", Action::Health),
     ("POST", "/v1/devices", Action::Register),
     ("GET", "/v1/devices/{deviceId}/status", Action::Status),
+    ("GET", "/v1/devices/{deviceId}/config", Action::Config),
     ("POST", "/v1/devices/{deviceId}/days", Action::OpenDay),
     (
         "POST",
@@ -265,6 +267,10 @@ impl Service {
         match action {
             Action::Health | Action::Register => Err(Code::NotFound.into()),
             Action::Status => device.status().map(ok),
+            Action::Config => {
+                let config = device.ready.device.config_in_use()?;
+                to_json(&Config::new(device.ready.device.id(), config)).map(ok)
+            }
             Action::OpenDay => {
                 let day = device.open_day()?;
                 Ok(ok(day))
@@ -646,8 +652,11 @@ fn health() -> Value {
 }
 
 fn issued(saved: &SavedReceipt) -> Result<Value> {
-    serde_json::to_value(Issued::from(saved))
-        .map_err(|error| ApiError::new(Code::Internal, error.to_string()))
+    to_json(&Issued::from(saved))
+}
+
+fn to_json(answer: &impl Serialize) -> Result<Value> {
+    serde_json::to_value(answer).map_err(|error| ApiError::new(Code::Internal, error.to_string()))
 }
 
 /// Finds what an address is for, and the numbers in it.

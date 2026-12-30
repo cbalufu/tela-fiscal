@@ -473,6 +473,48 @@ fn a_bad_receipt_is_explained_and_takes_no_number() -> Result {
 }
 
 #[test]
+fn an_app_can_ask_for_the_tax_rates_and_the_seller() -> Result {
+    let details = r#""taxPayerName": "Example Traders", "deviceSerialNo": "SN-1",
+        "deviceBranchName": "Example Market",
+        "deviceBranchAddress": {"houseNo": "1", "street": "First", "city": "Harare", "province": "Harare"},
+        "deviceBranchContacts": {"phoneNo": "0242000000", "email": null}, "taxPayerTIN""#;
+    let config = CONFIG
+        .replace(r#""taxPayerTIN""#, details)
+        .replace(r#""taxID": 3,"#, r#""taxID": 3, "taxName": "VAT","#)
+        .replace(r#""taxPercent": 0, "#, "");
+    let rig = Rig::with(&config, None)?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    let api = Api::start(&rig)?;
+    let mut expected = json!({
+        "deviceId": 321,
+        "deviceSerialNo": "SN-1",
+        "seller": {
+            "tin": TIN,
+            "name": "Example Traders",
+            "vatNumber": "123456789",
+            "branchName": "Example Market",
+            "address": {"houseNo": "1", "street": "First", "city": "Harare", "province": "Harare"},
+            "phoneNo": "0242000000",
+        },
+        "taxes": [
+            {"taxId": 1, "taxPercent": "14.50", "validFrom": "2023-01-01", "validTill": "2023-12-31"},
+            {"taxId": 2, "validFrom": "2023-01-01"},
+            {"taxId": 3, "name": "VAT", "taxPercent": "15.50", "validFrom": "2023-01-01"},
+        ],
+        "verificationUrl": "https://example.com",
+    });
+    assert_eq!(api.get("/v1/devices/321/config")?, (200, expected.clone()));
+    api.post("/v1/devices/321/days", &Value::Null)?;
+    expected["fiscalDayNo"] = json!(1);
+    assert_eq!(api.get("/v1/devices/321/config")?, (200, expected));
+    assert_eq!(
+        api.get("/v1/devices/322/config")?.1["code"],
+        "device_not_found"
+    );
+    Ok(())
+}
+
+#[test]
 fn an_outage_does_not_stop_sales() -> Result {
     let (rig, api) = ready()?;
     api.all_sent()?;

@@ -450,6 +450,7 @@ If the answer in step 3 is lost, trying again with the same signing key is safe.
 |---|---|---|
 | POST | `/v1/devices` | Register a device |
 | GET | `/v1/devices/{id}/status` | Day, queue, clock, certificate and key protection |
+| GET | `/v1/devices/{id}/config` | Tax rates, and the seller's details to print |
 | POST | `/v1/devices/{id}/days` | Open a day |
 | POST | `/v1/devices/{id}/days/current/close` | Close the day |
 | POST | `/v1/devices/{id}/receipts` | Submit an invoice, credit note or debit note |
@@ -465,6 +466,7 @@ If the answer in step 3 is lost, trying again with the same signing key is safe.
 - **Closing a day** answers 202 while FDMS is still checking. The app repeats the call until the answer is something else.
 - **Registering** takes two calls. The first is refused with the taxpayer's name and TIN, and uses nothing up. The second repeats that TIN, which shows that someone looked.
 - **Status** comes from Tela's own records, so it works offline.
+- **Config** gives what §10.3 wants printed from getConfig, and every tax listed there. It is the open day's own copy, because receipts are checked against that one, or else the last one saved. It also works offline. Tela doesn't say which tax applies. A detail for printing that is missing or unreadable is left out, and never stops a receipt.
 - **Renewing the certificate** is not in the API. Status says when to run `tela renew`.
 - **If a save is uncertain** (section 8.1), the service answers `restart_needed` and stops with an error, so that a service manager starts it again.
 

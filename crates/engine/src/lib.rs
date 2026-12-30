@@ -24,12 +24,12 @@ mod tests;
 mod wire;
 
 pub use clock::{Clock, SystemClock};
-pub use config::{ConfigError, DeviceConfig};
+pub use config::{Address, ConfigError, DeviceConfig, ListedTax, Seller};
 pub use connection::{
     ActivationKey, CertificateError, Connection, DeviceCertificate, DeviceModel, Environment,
     Registrar, Registration, Server, Taxpayer,
 };
-pub use device::{Device, Standing, StandingDay};
+pub use device::{ConfigInUse, Device, Standing, StandingDay};
 pub use engine::{Engine, LastNumbers};
 pub use error::{EngineError, OpenError};
 pub use fdms::{Fdms, FdmsAnswer, FdmsDay, FdmsRequest, FdmsStatus};
