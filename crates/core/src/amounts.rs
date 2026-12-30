@@ -4,6 +4,7 @@
 //! big a difference FDMS accepts. See open question 9 in DESIGN.md. All rounding
 //! goes through [`divide`], so a different answer changes one function.
 
+use core::fmt;
 use core::str::FromStr;
 
 use crate::types::{Cents, InvalidValue, TaxPercent, decimal, invalid};
@@ -34,6 +35,21 @@ impl Price {
     }
 }
 
+/// Writes a number of millionths in full, such as `1.250000`.
+fn write_millionths(f: &mut fmt::Formatter<'_>, magnitude: u64) -> fmt::Result {
+    write!(f, "{}.{:06}", magnitude / 1_000_000, magnitude % 1_000_000)
+}
+
+/// Writes all six places, such as `-1.250000`.
+impl fmt::Display for Price {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0 < 0 {
+            f.write_str("-")?;
+        }
+        write_millionths(f, self.0.unsigned_abs())
+    }
+}
+
 /// Parses `"25"`, `"1081.08"` or `"-0.333333"`. More than six decimal places is
 /// an error, never rounded.
 impl FromStr for Price {
@@ -59,6 +75,13 @@ impl FromStr for Price {
 /// too (FDMS rule RCPT023).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Quantity(u64);
+
+/// Writes all six places, such as `0.555000`.
+impl fmt::Display for Quantity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_millionths(f, self.0)
+    }
+}
 
 /// Parses `"3"` or `"0.555"`.
 impl FromStr for Quantity {

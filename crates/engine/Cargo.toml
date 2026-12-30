@@ -1,0 +1,28 @@
+[package]
+name = "tela-fiscal-engine"
+version = "0.0.0"
+description = "Saves, numbers and signs fiscal receipts for Zimbabwe's FDMS, so that none is lost, repeated or changed."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["sqlite"]
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"], optional = true }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+sha2 = "0.11.3"
+tela-fiscal-core = { path = "../core" }
+thiserror = "2.0.27"
+
+[dev-dependencies]
+getrandom = { version = "0.4.4", features = ["sys_rng"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }

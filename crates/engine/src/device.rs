@@ -1,0 +1,420 @@
+//! Opening days and issuing receipts for one device.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use tela_fiscal_core::{
+    Cents, ChainLink, CounterKey, DayCounters, DeviceId, FiscalDayNo, LocalDateTime, OpenDay,
+    Original, ReceiptCounter, ReceiptGlobalNo, ReceiptType, Signer, VerificationCode, receipt_date,
+    receipt_qr_url, sign,
+};
+
+use crate::config::DeviceConfig;
+use crate::engine::Shared;
+use crate::error::EngineError;
+use crate::receipt::{IdempotencyKey, NewReceipt, OpenedDay, ReceiptState, SavedReceipt};
+use crate::storage::{DayRow, DayState, LockNo, ReceiptRow, StorageError, Transaction};
+use crate::wire::{self, OriginalNumbers, ReadReceipt};
+
+/// A fiscal device that this engine has taken over.
+pub struct Device {
+    shared: Arc<Shared>,
+    id: DeviceId,
+    lock: LockNo,
+    signer: Arc<dyn Signer>,
+}
+
+impl Device {
+    pub(crate) fn take(
+        shared: Arc<Shared>,
+        id: DeviceId,
+        signer: Arc<dyn Signer>,
+    ) -> Result<Self, EngineError> {
+        let lock = shared.transact(|tx| {
+            let lock = tx.take_lock(id)?.ok_or(EngineError::UnknownDevice(id))?;
+            if let Some(day) = tx.latest_day(id)?
+                && day.state != DayState::Closed
+            {
+                check_day(tx, id, day.day_no)?;
+            }
+            Ok(lock)
+        })?;
+        Ok(Self {
+            shared,
+            id,
+            lock,
+            signer,
+        })
+    }
+
+    /// The device's number.
+    pub const fn id(&self) -> DeviceId {
+        self.id
+    }
+
+    /// Saves a getConfig response, exactly as FDMS sent it. The next fiscal day
+    /// uses it.
+    pub fn save_config(&self, response: &str) -> Result<DeviceConfig, EngineError> {
+        let config = DeviceConfig::from_response(response)?;
+        self.transact(|tx| {
+            // FDMS gives each response its own ID, so only the parts Tela uses
+            // are compared.
+            let unchanged = match tx.latest_config(self.id)? {
+                Some(latest) => DeviceConfig::from_response(&latest.response)? == config,
+                None => false,
+            };
+            if !unchanged {
+                tx.add_config(self.id, response)?;
+            }
+            Ok(())
+        })?;
+        Ok(config)
+    }
+
+    /// Opens a fiscal day. It works without a connection: the message to FDMS
+    /// waits in the queue, ahead of the day's receipts.
+    pub fn open_day(&self) -> Result<OpenedDay, EngineError> {
+        self.transact(|tx| {
+            let latest = tx.latest_day(self.id)?;
+            if latest.is_some_and(|day| day.state != DayState::Closed) {
+                return Err(EngineError::DayAlreadyOpen);
+            }
+            let config = tx.latest_config(self.id)?.ok_or(EngineError::NoConfig)?;
+            let expires = DeviceConfig::from_response(&config.response)?.certificate_valid_till;
+            let last_date = match tx.latest_receipt(self.id)? {
+                Some(last) => Some(self.read(&last, ChainLink::FirstOfDay)?.fields.date),
+                None => None,
+            };
+            // Receipts have to be dated after the day was opened, so the day
+            // itself can't be opened before the last receipt.
+            let opened_at = self.date_after(last_date, expires)?;
+            let last_day = match latest {
+                Some(day) => Some(day.day_no),
+                None => tx.starting_point(self.id)?.last_day_no,
+            };
+            let day_no = after(last_day, FiscalDayNo::FIRST, FiscalDayNo::next)?;
+            let day = DayRow {
+                day_no,
+                opened_at,
+                config_id: config.id,
+                state: DayState::Opened,
+            };
+            tx.add_day(self.id, &day, &wire::open_day(day_no, opened_at)?)?;
+            Ok(OpenedDay { day_no, opened_at })
+        })
+    }
+
+    /// Issues a receipt: checks it, numbers it, signs it and saves it. Once this
+    /// returns it can be printed, whatever happens next.
+    ///
+    /// Calling again with the same key and content returns the same receipt.
+    pub fn submit(
+        &self,
+        key: &IdempotencyKey,
+        new: &NewReceipt,
+    ) -> Result<SavedReceipt, EngineError> {
+        let fingerprint = new.fingerprint()?;
+        self.transact(|tx| {
+            if let Some(used) = tx.receipt_for_key(self.id, key)? {
+                if used.fingerprint != fingerprint {
+                    return Err(EngineError::KeyReused);
+                }
+                let row = tx
+                    .receipt(self.id, used.global_no)?
+                    .ok_or_else(|| StorageError::unreadable("receipt"))?;
+                return self.saved(&row);
+            }
+            let row = self.issue(tx, new)?;
+            let counted = self.read(&row, ChainLink::FirstOfDay)?;
+            let mut counters = DayCounters::new();
+            count(&mut counters, &counted)?;
+            tx.add_receipt(self.id, &row, key, &fingerprint, &named(&counters))?;
+            self.saved(&row)
+        })
+    }
+
+    /// A receipt that was issued earlier, if there is one with this number.
+    pub fn receipt(&self, no: ReceiptGlobalNo) -> Result<Option<SavedReceipt>, EngineError> {
+        self.transact(|tx| {
+            let row = tx.receipt(self.id, no)?;
+            row.map(|row| self.saved(&row)).transpose()
+        })
+    }
+
+    /// Checks, numbers and signs a receipt. The caller saves it.
+    fn issue(&self, tx: &mut dyn Transaction, new: &NewReceipt) -> Result<ReceiptRow, EngineError> {
+        let day = tx
+            .latest_day(self.id)?
+            .filter(|day| day.state == DayState::Opened)
+            .ok_or(EngineError::NoOpenDay)?;
+        let latest = tx.latest_config(self.id)?.ok_or(EngineError::NoConfig)?;
+        let latest = DeviceConfig::from_response(&latest.response)?;
+        let config = tx.config(self.id, day.config_id)?;
+        let config = DeviceConfig::from_response(&config.response)?;
+        if latest.fiscal.vat_payer != config.fiscal.vat_payer {
+            return Err(EngineError::VatStatusChanged);
+        }
+
+        let last = tx.latest_receipt(self.id)?;
+        let mut not_before = day.opened_at;
+        if let Some(last) = &last {
+            let last_date = self.read(last, ChainLink::FirstOfDay)?.fields.date;
+            not_before = not_before.max(last_date);
+        }
+        let date = self.date_after(Some(not_before), latest.certificate_valid_till)?;
+
+        if tx.invoice_no_used(self.id, &new.invoice_no)? {
+            return Err(EngineError::InvoiceNoUsed(new.invoice_no.clone()));
+        }
+        let original = match new.change() {
+            Some(change) => Some(self.original(tx, change.original)?),
+            None => None,
+        };
+        let (original, original_numbers) = original.unzip();
+        let checked = new
+            .draft(original)
+            .ok_or_else(|| StorageError::unreadable("original receipt"))?
+            .check(
+                date,
+                &config.fiscal,
+                &OpenDay {
+                    opened: day.opened_at,
+                    max_hours: config.day_max_hours,
+                },
+            )?;
+
+        let last_global_no = match &last {
+            Some(last) => Some(last.global_no),
+            None => tx.starting_point(self.id)?.last_global_no,
+        };
+        let global_no = after(
+            last_global_no,
+            ReceiptGlobalNo::FIRST,
+            ReceiptGlobalNo::next,
+        )?;
+        let (counter, previous) = match &last {
+            Some(last) if last.day_no == day.day_no => (
+                last.counter.next().ok_or(EngineError::NumbersUsedUp)?,
+                ChainLink::After(last.hash),
+            ),
+            _ => (ReceiptCounter::FIRST, ChainLink::FirstOfDay),
+        };
+
+        let fields = checked.number(self.id, global_no, previous);
+        let hash = fields.hash();
+        let signature = sign(self.signer.as_ref(), &hash)?;
+        let request = wire::submit_receipt(
+            &checked,
+            &fields,
+            counter,
+            original_numbers.as_ref(),
+            &signature,
+        )?;
+        Ok(ReceiptRow {
+            global_no,
+            day_no: day.day_no,
+            counter,
+            invoice_no: new.invoice_no.clone(),
+            original: original_numbers.map(|original| original.global_no),
+            total: fields.total,
+            hash,
+            qr_url: receipt_qr_url(
+                &config.qr_url,
+                self.id,
+                date,
+                global_no,
+                VerificationCode::of(&signature),
+            ),
+            request,
+            state: ReceiptState::Queued,
+        })
+    }
+
+    /// The date to use now, if the certificate is still valid then.
+    fn date_after(
+        &self,
+        previous: Option<LocalDateTime>,
+        certificate_valid_till: LocalDateTime,
+    ) -> Result<LocalDateTime, EngineError> {
+        let now = self.shared.clock.now().ok_or(EngineError::NoClock)?;
+        let date = receipt_date(now, previous)?;
+        if date > certificate_valid_till {
+            return Err(EngineError::CertificateExpired);
+        }
+        Ok(date)
+    }
+
+    /// The invoice that a note changes, from the saved record.
+    fn original(
+        &self,
+        tx: &mut dyn Transaction,
+        no: ReceiptGlobalNo,
+    ) -> Result<(Original, OriginalNumbers), EngineError> {
+        let row = tx
+            .receipt(self.id, no)?
+            .ok_or(EngineError::OriginalNotFound(no))?;
+        let fields = self.read(&row, ChainLink::FirstOfDay)?.fields;
+        if fields.receipt_type != ReceiptType::FiscalInvoice {
+            return Err(EngineError::OriginalIsNote(no));
+        }
+        let remaining = fields
+            .total
+            .checked_add(tx.notes_total(self.id, no)?)
+            .ok_or_else(|| StorageError::unreadable("total of the notes"))?;
+        let original = Original {
+            date: fields.date,
+            currency: fields.currency,
+            remaining,
+            taxes: fields
+                .taxes
+                .lines()
+                .iter()
+                .map(|tax| (tax.tax_id, tax.tax_percent))
+                .collect(),
+        };
+        let numbers = OriginalNumbers {
+            global_no: no,
+            day_no: row.day_no,
+        };
+        Ok((original, numbers))
+    }
+
+    fn read(&self, row: &ReceiptRow, previous: ChainLink) -> Result<ReadReceipt, StorageError> {
+        read(self.id, row, previous)
+    }
+
+    /// What to tell the app about a saved receipt. A new one and a repeated one
+    /// both come through here, so they can't differ.
+    fn saved(&self, row: &ReceiptRow) -> Result<SavedReceipt, EngineError> {
+        let ReadReceipt {
+            fields, signature, ..
+        } = self.read(row, ChainLink::FirstOfDay)?;
+        Ok(SavedReceipt {
+            state: row.state,
+            day_no: row.day_no,
+            counter: row.counter,
+            global_no: row.global_no,
+            date: fields.date,
+            currency: fields.currency,
+            total: fields.total,
+            taxes: fields.taxes,
+            hash: row.hash,
+            qr_url: row.qr_url.clone(),
+            verification_code: VerificationCode::of(&signature),
+        })
+    }
+
+    /// Does `work` in one transaction, if the device is still this engine's.
+    fn transact<T>(
+        &self,
+        work: impl FnOnce(&mut dyn Transaction) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        self.shared.transact(|tx| {
+            if !tx.holds_lock(self.id, self.lock)? {
+                return Err(EngineError::LockLost);
+            }
+            work(tx)
+        })
+    }
+}
+
+/// The number after `last`, or the first one.
+fn after<T>(last: Option<T>, first: T, next: impl Fn(T) -> Option<T>) -> Result<T, EngineError> {
+    match last {
+        Some(last) => next(last).ok_or(EngineError::NumbersUsedUp),
+        None => Ok(first),
+    }
+}
+
+fn read(
+    device: DeviceId,
+    row: &ReceiptRow,
+    previous: ChainLink,
+) -> Result<ReadReceipt, StorageError> {
+    wire::read_receipt(device, previous, &row.request)
+        .ok_or_else(|| StorageError::unreadable("receipt request"))
+}
+
+fn count(counters: &mut DayCounters, receipt: &ReadReceipt) -> Result<(), EngineError> {
+    let fields = &receipt.fields;
+    counters.add_receipt(
+        fields.receipt_type,
+        fields.currency,
+        &fields.taxes,
+        &receipt.payments,
+    )?;
+    Ok(())
+}
+
+/// The counters under the names they are saved with. Zeros are left out.
+fn named(counters: &DayCounters) -> BTreeMap<String, Cents> {
+    let name = |key| match key {
+        CounterKey::ByTax {
+            counter,
+            currency,
+            tax_id,
+            tax_percent,
+        } => {
+            let percent = tax_percent.map_or_else(|| "exempt".to_owned(), |p| p.to_string());
+            format!("{} {currency} {tax_id} {percent}", counter.signing_name())
+        }
+        CounterKey::Balance {
+            currency,
+            money_type,
+        } => format!(
+            "BALANCEBYMONEYTYPE {currency} {}",
+            money_type.signing_name()
+        ),
+    };
+    counters
+        .non_zero()
+        .map(|(key, value)| (name(key), value))
+        .collect()
+}
+
+/// Recomputes a day's chain and totals from the saved requests, and compares
+/// them with what was saved beside them.
+fn check_day(
+    tx: &mut dyn Transaction,
+    device: DeviceId,
+    day_no: FiscalDayNo,
+) -> Result<(), EngineError> {
+    let mut previous: Option<ReceiptRow> = None;
+    let mut counters = DayCounters::new();
+    for row in tx.day_receipts(device, day_no)? {
+        let at = row.global_no;
+        let broken = |what| EngineError::ChainBroken { at, what };
+        let (link, counter, global_no) = match &previous {
+            None => (ChainLink::FirstOfDay, Some(ReceiptCounter::FIRST), Some(at)),
+            Some(last) => (
+                ChainLink::After(last.hash),
+                last.counter.next(),
+                last.global_no.next(),
+            ),
+        };
+        if Some(row.counter) != counter || Some(at) != global_no {
+            return Err(broken("a number is missing before it"));
+        }
+        let receipt = read(device, &row, link).map_err(|_| broken("its request can't be read"))?;
+        let fields = &receipt.fields;
+        if fields.global_no != at || receipt.counter != row.counter || fields.total != row.total {
+            return Err(broken("its request doesn't match its record"));
+        }
+        if fields.hash() != row.hash || receipt.hash != row.hash {
+            return Err(broken("its hash is wrong"));
+        }
+        count(&mut counters, &receipt)?;
+        previous = Some(row);
+    }
+    if let Some(last) = previous {
+        let mut saved = tx.counters(device, day_no)?;
+        saved.retain(|_, value| *value != Cents::ZERO);
+        if saved != named(&counters) {
+            return Err(EngineError::ChainBroken {
+                at: last.global_no,
+                what: "the day's totals don't match its receipts",
+            });
+        }
+    }
+    Ok(())
+}

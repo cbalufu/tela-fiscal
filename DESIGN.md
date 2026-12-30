@@ -4,7 +4,7 @@
 
 *Tela* means "to pay tax" in Tonga.
 
-- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. This code has not been run against FDMS.
+- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, but doesn't send them yet. None of this has been run against FDMS.
 - **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
 - **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
 
@@ -252,11 +252,15 @@ Always derive counters from the stored receipts, and check them against the runn
 1. Check the idempotency key. If it was used before, return the earlier result. If the same key arrives with different content, return an error.
 2. Check the clock, the open day and the certificate.
 3. Check the receipt against the FDMS rules (section 7.5).
-4. In one transaction: assign numbers, compute the hash, sign, update the counters, save, add to the queue.
+4. In one transaction: assign numbers, compute the hash, sign, update the counters, save, add to the queue. Steps 1 to 3 read the records inside the same transaction, so nothing can change between a check and the save.
 5. Return the receipt data to the app. It can be printed now.
 6. Send from the queue in order, and store the response.
 
 If signing fails in step 4, roll everything back so that no number is lost.
+
+If the save itself fails, the database may or may not have kept it. The engine stops, and has to be opened again to find out what is there. The app then repeats the call with the same key, and gets either the saved receipt or a new one.
+
+A credit or debit note names its original by device, day and global number. FDMS's own ID for the original isn't known while that receipt is still in the queue.
 
 ### 8.2 Receipt states
 
@@ -296,6 +300,7 @@ Every database has to keep these rules. One shared set of tests checks them and 
 - **Save before sending.** Everything in step 4 of section 8.1 is saved in one transaction, or none of it is. Once saved, it survives a crash or power cut, so settings that confirm a save before it is on disk are not allowed.
 - **No repeats.** The database itself refuses a second receipt with the same global number, or the same idempotency key, for one device. Keys are compared byte by byte, because SQL Server and MySQL usually ignore upper and lower case.
 - **Saved receipts don't change.** Only their state and FDMS's response are updated.
+- **The database refuses mistakes too.** Triggers and constraints turn away a number out of order, a change to a saved receipt, a deleted receipt and a second open day, even if the engine asks for them.
 - **If the database can't be reached, stop signing.** Never fall back to memory or a second store.
 
 **Hand-written SQL, no ORM.** Tela keeps its dependencies few:
@@ -304,7 +309,7 @@ Every database has to keep these rules. One shared set of tests checks them and 
 - Values always go in as bound parameters, never joined into the SQL text.
 - Each driver is a Cargo feature, and only `sqlite` is on by default. A till built with SQLite contains no code for the others.
 
-**Tela's tables:** `tela_info`, `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt.
+**Tela's tables:** `tela_info`, `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt. The request is the record: the date, taxes and payments are read back from it, not from copies in other columns.
 
 - SQLite uses a file of its own, in WAL mode with full sync.
 - On Postgres and SQL Server, the tables sit in a schema named `tela`, and can share a database with the app. MySQL has no separate schemas, so they get a database named `tela` on the same server. Tela never reads or changes anything outside it, and its login needs no rights there. Apps use the API and never write to Tela's tables.
@@ -327,7 +332,9 @@ A file lock works only on one machine. On a server database, two machines could 
 
 Step 3 is what keeps numbers safe. An engine that froze and woke up after another took over can't save a receipt, whatever it believes. Before sending from the queue it renews the lock. If both still send the same receipt, they send the same saved bytes, as in any retry.
 
-SQLite uses the same lock number, plus an operating system file lock.
+SQLite uses the same lock number, plus a lock on a file beside the database (`.lock`). The system releases that when the process ends, so holding it proves that no other engine is running. The lock number therefore needs no expiry on SQLite, and a restart after a crash doesn't have to wait.
+
+The file lock is an exclusive transaction on an empty SQLite file, because Rust's own file locks don't work on Android. Never delete the file while Tela is running.
 
 Moving a device to another machine also needs its key. A key held in hardware can't move (section 9).
 
@@ -335,10 +342,10 @@ Moving a device to another machine also needs its key. A key held in hardware ca
 
 Tela creates and updates its own tables. Nobody has to write migrations for them.
 
-- Migrations are numbered, ship inside Tela and only go forward. Each supported database has its own set, with the same numbers. A released migration is never edited.
+- Migrations are numbered, ship inside Tela and only go forward. Each supported database has its own set, with the same numbers. A released migration is never edited. Until `v0.1`, nothing is released, so the first one may still change.
 - `tela_info` records which migrations have run, with a checksum of each. Tela refuses to start if one has changed.
 - Tela **refuses to run on a schema newer than it knows**, so an old version can't damage newer data.
-- A migration runs in one transaction, except on MySQL. It recomputes the chain before committing, and rolls back if the chain or any saved receipt has changed.
+- A migration runs in one transaction, except on MySQL. It compares every saved request and hash with those from before, and rolls back if any has changed.
 - It runs only when no engine holds a device lock, and raises every lock number, so an engine from before the migration can't save afterwards.
 
 **On MySQL**, each table change is committed as it is made, so a migration can't be rolled back as a whole. Instead:

@@ -38,12 +38,25 @@ jobs:
       - run: cargo +stable clippy --all-targets --locked -- -D warnings
 
   # The oldest compiler we promise, and the phones that will embed the engine.
+  # SQLite is C, so each phone needs its own maker's compiler.
   portability:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install 1.88 --profile minimal --target aarch64-linux-android,aarch64-apple-ios
-      - run: cargo +1.88 check --locked
-      - run: cargo +1.88 check --locked --target aarch64-linux-android
-      - run: cargo +1.88 check --locked --target aarch64-apple-ios
+      - run: rustup toolchain install 1.89 --profile minimal --target aarch64-linux-android
+      - run: cargo +1.89 check --locked
+      - name: cargo check for Android
+        run: |
+          ndk="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$ndk/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$ndk/llvm-ar"
+          cargo +1.89 check --locked --target aarch64-linux-android
+
+  portability-ios:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.89 --profile minimal --target aarch64-apple-ios
+      - run: cargo +1.89 check --locked --target aarch64-apple-ios

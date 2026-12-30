@@ -133,6 +133,31 @@ fn percentages_always_have_two_decimals() -> Result {
     Ok(())
 }
 
+#[test]
+fn amounts_and_names_are_written_as_fdms_reads_them() -> Result {
+    assert_eq!("-1.25".parse::<Price>()?.to_string(), "-1.250000");
+    assert_eq!("-0.000001".parse::<Price>()?.to_string(), "-0.000001");
+    assert_eq!("0.555".parse::<Quantity>()?.to_string(), "0.555000");
+    for name in [
+        "Cash",
+        "Card",
+        "MobileWallet",
+        "Coupon",
+        "Credit",
+        "BankTransfer",
+        "Other",
+    ] {
+        assert_eq!(name.parse::<MoneyType>()?.fdms_name(), name);
+    }
+    for name in ["FiscalInvoice", "CreditNote", "DebitNote"] {
+        assert_eq!(name.parse::<ReceiptType>()?.fdms_name(), name);
+    }
+    assert!("CASH".parse::<MoneyType>().is_err());
+    assert!("Invoice".parse::<ReceiptType>().is_err());
+    assert!("x".repeat(201).parse::<BuyerName>().is_err());
+    Ok(())
+}
+
 // --- Dates --------------------------------------------------------------
 
 #[test]
@@ -167,6 +192,15 @@ fn each_receipt_is_dated_after_the_last() -> Result {
     let end_of_time = "9999-12-31T23:59:59".parse()?;
     assert!(receipt_date(end_of_time, Some(end_of_time)).is_err());
     Ok(())
+}
+
+#[test]
+fn zimbabwe_is_two_hours_ahead_of_utc() {
+    let at = |seconds| LocalDateTime::in_zimbabwe(seconds).map(|at| at.to_string());
+    assert_eq!(at(0).as_deref(), Some("1970-01-01T02:00:00"));
+    // Late on 30 December in UTC is already the 31st in Harare.
+    assert_eq!(at(1_798_668_000).as_deref(), Some("2026-12-31T00:00:00"));
+    assert_eq!(at(i64::MAX), None);
 }
 
 // --- Receipts -----------------------------------------------------------
