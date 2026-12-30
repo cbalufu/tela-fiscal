@@ -28,6 +28,35 @@ pub struct Device {
     pub(crate) talking: Mutex<bool>,
 }
 
+/// Where a device stands according to this database alone, so it also works
+/// without a connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standing {
+    /// The latest fiscal day, if Tela has opened one.
+    pub day: Option<StandingDay>,
+    /// The last receipt issued, here or before Tela took the device over.
+    pub last_global_no: Option<ReceiptGlobalNo>,
+    /// How many messages are waiting to be sent to FDMS.
+    pub waiting: u32,
+    /// The receipt that FDMS refused, which holds up the rest.
+    pub refused: Option<ReceiptGlobalNo>,
+    /// Why nothing may be signed, if FDMS has records that are missing here.
+    pub blocked: Option<String>,
+}
+
+/// The latest fiscal day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StandingDay {
+    /// Its number.
+    pub day_no: FiscalDayNo,
+    /// When it was opened.
+    pub opened_at: LocalDateTime,
+    /// How far it has got.
+    pub state: DayState,
+    /// The most hours it may stay open. After that it takes no receipts.
+    pub max_hours: u32,
+}
+
 impl Device {
     pub(crate) fn take(
         shared: Arc<Shared>,
@@ -95,6 +124,42 @@ impl Device {
     /// Asks FDMS where the device stands. Changes nothing.
     pub fn fdms_status(&self, fdms: &dyn Fdms) -> Result<FdmsStatus, EngineError> {
         fdms::status(fdms, self.id)
+    }
+
+    /// Where the device stands, without asking FDMS.
+    pub fn standing(&self) -> Result<Standing, EngineError> {
+        self.transact(|tx| {
+            let day = match tx.latest_day(self.id)? {
+                Some(day) => {
+                    let config = tx.config(self.id, day.config_id)?;
+                    Some(StandingDay {
+                        day_no: day.day_no,
+                        opened_at: day.opened_at,
+                        state: day.state,
+                        max_hours: DeviceConfig::from_response(&config.response)?.day_max_hours,
+                    })
+                }
+                None => None,
+            };
+            let last_global_no = match tx.latest_receipt(self.id)? {
+                Some(last) => Some(last.global_no),
+                None => tx.starting_point(self.id)?.last_global_no,
+            };
+            let refused = match tx.queue_head(self.id)?.and_then(|head| head.global_no) {
+                Some(no) => tx
+                    .receipt(self.id, no)?
+                    .filter(|row| row.state == ReceiptState::NeedsAttention)
+                    .map(|row| row.global_no),
+                None => None,
+            };
+            Ok(Standing {
+                day,
+                last_global_no,
+                waiting: tx.queue_length(self.id)?,
+                refused,
+                blocked: tx.blocked(self.id)?,
+            })
+        })
     }
 
     /// Opens a fiscal day. It works without a connection: the message to FDMS

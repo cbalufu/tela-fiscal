@@ -29,7 +29,7 @@ pub use connection::{
     ActivationKey, CertificateError, Connection, DeviceCertificate, DeviceModel, Environment,
     Registrar, Registration, Server, Taxpayer,
 };
-pub use device::Device;
+pub use device::{Device, Standing, StandingDay};
 pub use engine::{Engine, LastNumbers};
 pub use error::{EngineError, OpenError};
 pub use fdms::{Fdms, FdmsAnswer, FdmsDay, FdmsRequest, FdmsStatus};
@@ -39,5 +39,5 @@ pub use receipt::{
 };
 pub use sending::{Closing, Sent};
 pub use software_key::{KeyFileError, SoftwareKey};
-pub use storage::StorageError;
+pub use storage::{DayState, StorageError};
 pub use tela_fiscal_core as core;

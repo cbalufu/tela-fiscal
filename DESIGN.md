@@ -4,7 +4,7 @@
 
 *Tela* means "to pay tax" in Tonga.
 
-- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, sends them in order and closes days, tested against a fake FDMS. The real connection, with registration, certificates and mutual TLS, is built and tested against a stand-in HTTPS server. None of this has been run against FDMS.
+- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, sends them in order and closes days, tested against a fake FDMS. The real connection, with registration, certificates and mutual TLS, is built and tested against a stand-in HTTPS server. So are the local HTTP API and the command line. None of this has been run against FDMS.
 - **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
 - **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
 
@@ -62,7 +62,7 @@ The command is `tela`. The same program is also installed as `tela-fiscal`; use 
 
 | Need | Suggestion |
 |---|---|
-| HTTP server | `axum` |
+| HTTP server | **Used:** `httparse` and one thread per connection, in about 350 lines. The engine blocks and callers are few, so an async server such as `axum` would only add crates |
 | HTTP client and TLS | **Used:** `ureq` with `rustls` and `aws-lc-rs`. The engine makes one call at a time, so it needs no async runtime |
 | Storage, SQLite | `rusqlite` |
 | Storage, Postgres | `tokio-postgres` |
@@ -423,12 +423,15 @@ If the answer in step 3 is lost, trying again with the same signing key is safe.
 
 **The activation key** is only ever typed at a hidden prompt. It isn't accepted as a command option, because other programs can read those and shells save them. Tela doesn't store it, and it never appears in errors or debug output.
 
-**The software key** is a P-256 key in a PKCS#8 file, encrypted with a passphrase of at least 12 characters (scrypt and AES). Only its owner can read the file on Linux and macOS; on Windows it gets the folder's permissions. A service that starts by itself can't type a passphrase, so that needs another answer before the service is built.
+**The software key** is a P-256 key in a PKCS#8 file, encrypted with a passphrase of at least 12 characters (scrypt and AES). Only its owner can read the file on Linux and macOS; on Windows it gets the folder's permissions.
+
+**A service that starts by itself** has no one to type the passphrase, so `tela serve --passphrase-file` reads it from a file. That suits a systemd credential or a Docker secret. Tela refuses a file that is in its own folder, or that every user of a Linux or macOS machine can read. This protects a stolen copy or backup of Tela's folder. It doesn't protect against someone who controls the machine or the service's account; only a key held in hardware does. All devices of one service share the passphrase.
+
 - **OPEN:** what to do when a key is lost with its hardware. "Reset Device Activation" in ZIMRA's portal should let the device register again with a new key. Not tested.
 
 ## 10. Local API
 
-Bound to `127.0.0.1` by default and described by an OpenAPI file, so any language can generate a client.
+`tela serve` runs it, for every device in the folder. It is bound to `127.0.0.1` and described by [`crates/server/openapi.json`](crates/server/openapi.json), so any language can generate a client. Tests hold every answer to that file.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -438,9 +441,18 @@ Bound to `127.0.0.1` by default and described by an OpenAPI file, so any languag
 | POST | `/v1/devices/{id}/days/current/close` | Close the day |
 | POST | `/v1/devices/{id}/receipts` | Submit an invoice, credit note or debit note |
 | GET | `/v1/devices/{id}/receipts/{globalNo}` | Get a receipt and its state |
+| POST | `/v1/devices/{id}/receipts/{globalNo}/send-again` | Send a receipt in `needs_attention` once more, unchanged |
 | GET | `/v1/health` | Health check |
 
 `POST /receipts` requires an `Idempotency-Key` header. Money is sent as strings, such as `"10.00"`, never as JSON numbers.
+
+- **Sending** happens in the background, one thread for each device. After a failure it waits 2 seconds, then longer each time, up to a minute. A new receipt makes it try at once.
+- **Opening a day** asks FDMS for the latest config first. If FDMS doesn't answer or is down, the last one saved is used.
+- **Closing a day** answers 202 while FDMS is still checking. The app repeats the call until the answer is something else.
+- **Registering** takes two calls. The first is refused with the taxpayer's name and TIN, and uses nothing up. The second repeats that TIN, which shows that someone looked.
+- **Status** comes from Tela's own records, so it works offline.
+- **Renewing the certificate** is not in the API. Status says when to run `tela renew`.
+- **If a save is uncertain** (section 8.1), the service answers `restart_needed` and stops with an error, so that a service manager starts it again.
 
 Example response:
 
@@ -460,24 +472,28 @@ Errors have a stable `code`, a plain message, and the matching FDMS rule where t
 
 ### Security
 
-- Every call needs a token, created at install and stored with restricted permissions.
-- Reject unexpected `Host` and `Origin` headers, so web pages can't call the service.
-- Listening on another address needs an explicit setting and TLS.
+- Every call needs a token. The first `tela serve` makes it and saves it in `api-token`, which only its owner can read. On Windows it gets the folder's permissions. Delete the file and restart to get a new one.
+- `Host` has to be `127.0.0.1` or `localhost` with the right port, and any `Origin` is refused, so web pages can't call the service.
+- Requests are limited to 1 MB, 10 seconds to arrive, and 64 connections at a time.
+- **Not built:** listening on another address. It needs an explicit setting and TLS.
 - Buyer details are personal data. Keep them out of logs and support exports.
 
 ### Command line
 
-`tela register`, `tela status`, `tela renew` and `tela test-day` are built, for the test environment only. `test-day` does everything milestone 3 asks for in one go, and carries on with the same day if it is interrupted. With `--second-currency` it also settles question 2. The rest is planned.
+All of these are built, for the test environment only. `test-day` does everything milestone 3 asks for in one go, and carries on with the same day if it is interrupted. With `--second-currency` it also settles question 2.
+
+Only one Tela can use a folder, so the other commands don't work while `tela serve` runs. `tela submit` uses the invoice number as the idempotency key, so the same file never gives two receipts. `tela support-export` leaves out buyers, items, amounts, invoice numbers, taxpayer and device numbers, because it may end up in a public issue.
 
 ```
 tela register
 tela open-day
-tela submit receipt.json
+tela submit --file receipt.json
 tela status
 tela renew
 tela test-day
 tela close-day
 tela support-export
+tela serve
 ```
 
 ## 11. Testing

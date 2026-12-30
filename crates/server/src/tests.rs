@@ -1,5 +1,8 @@
 //! The commands, against a stand-in for FDMS and a person who types.
 
+mod api;
+mod daily;
+
 use std::collections::VecDeque;
 use std::error::Error;
 use std::io;
