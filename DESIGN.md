@@ -1,0 +1,373 @@
+# Tela design
+
+**Tela** (`tela-fiscal`) is open-source fiscalisation middleware for Zimbabwe's FDMS. It works from any programming language. It is not affiliated with or endorsed by ZIMRA.
+
+*Tela* means "to pay tax" in Tonga.
+
+- **Status:** design, nothing built yet
+- **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
+- **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
+
+## 1. Purpose
+
+Applications should be able to send an invoice and get back a valid fiscal receipt without knowing about hashing, signing, receipt chains, fiscal days or certificates.
+
+There is one engine, delivered two ways:
+
+| Target | Delivery | Works without internet |
+|---|---|---|
+| Windows and Linux tills, servers | Background service with a localhost HTTP API | Yes |
+| Android and iOS | Same engine compiled into the app, through bindings | Yes |
+| Browser-only apps, shared PHP hosting | Call a Tela service hosted elsewhere | No |
+
+### In scope
+
+Device registration, certificates and renewal, fiscal day open and close, receipts, credit notes, debit notes, counters, signing, QR data, queueing, recovery.
+
+### Out of scope
+
+Invoicing, stock, accounting, receipt layouts and printer drivers. Tela returns the data to print; the POS prints it.
+
+## 2. Rules that must never break
+
+1. **One engine per fiscal device.** Two processes must never sign for the same device. Take an exclusive lock and refuse to start without it.
+2. **Save before sending.** A receipt is numbered, signed and committed to disk in one transaction before any network call.
+3. **Never reuse or skip a receipt number.**
+4. **Never re-sign or alter a saved receipt.** ECDSA signatures can differ each time, and the QR code depends on the signature. Retries send the stored bytes.
+5. **Never use floating point for money.** Use integer cents and a decimal type for prices and quantities.
+6. **Validate before numbering.** A bad receipt must be refused before it takes a number, because a Red receipt blocks the automatic day close.
+7. **Take tax rates from FDMS config.** Never hard-code them.
+8. **Never log or export private keys, activation keys or API tokens.**
+9. **If state is uncertain, stop signing** and say why.
+
+## 3. Structure
+
+```
+tela-fiscal/
+  crates/
+    core/       tela-fiscal-core     pure logic, no network, disk or clock
+    engine/     tela-fiscal-engine   storage, queue, FDMS client, recovery
+    server/     tela-fiscal          HTTP API and command line
+    ffi/        tela-fiscal-ffi      Kotlin and Swift bindings (later)
+    fake-fdms/                       fake FDMS server for tests
+  vectors/                           test data, readable from any language
+  DESIGN.md  AGENTS.md  SECURITY.md  CONTRIBUTING.md  LICENSE
+```
+
+Dependencies point one way: `server` and `ffi` use `engine`, and `engine` uses `core`. `core` forbids `unsafe`.
+
+The command is `tela`. The same program is also installed as `tela-fiscal`; use that name in scripts and service files, in case another tool owns `tela`.
+
+### Suggested building blocks
+
+| Need | Suggestion |
+|---|---|
+| HTTP server | `axum` |
+| HTTP client and TLS | `reqwest` or `hyper` with `rustls` |
+| Storage | SQLite through `rusqlite` |
+| Decimals | `rust_decimal` |
+| Hashing and P-256 | `sha2`, `md-5`, `p256` |
+| CSR and certificates | `x509-cert` or `rcgen` |
+| Mobile bindings | `uniffi` |
+| Randomised tests | `proptest` |
+
+## 4. Core types
+
+Use separate types so that values can't be mixed up: `Cents(i64)`, `TaxPercent`, `TaxId`, `DeviceId`, `FiscalDayNo`, `ReceiptCounter`, `ReceiptGlobalNo`, `Currency`, `ReceiptHash`.
+
+## 5. Signing rules
+
+### 5.1 Receipt (§13.2.1)
+
+Join these with no separator, then take the SHA-256:
+
+| # | Field | Format |
+|---|---|---|
+| 1 | deviceID | Plain integer |
+| 2 | receiptType | `FISCALINVOICE`, `CREDITNOTE` or `DEBITNOTE` |
+| 3 | receiptCurrency | Uppercase ISO code |
+| 4 | receiptGlobalNo | Plain integer |
+| 5 | receiptDate | `YYYY-MM-DDTHH:mm:ss`, local time |
+| 6 | receiptTotal | Cents, negative for credit notes |
+| 7 | receiptTaxes | Tax lines, see below |
+| 8 | previousReceiptHash | Base64; left out for the first receipt of a fiscal day |
+
+Each tax line is `taxCode`, `taxPercent`, `taxAmount`, `salesAmountWithTax`, joined with no separator:
+
+- Amounts are in cents.
+- The percentage always has two decimals: `15.00`, `14.50`, `0.00`.
+- If the tax has no percentage (exempt), that field is empty.
+- If there is no tax code, that field is empty.
+- Sort by taxID, then by taxCode. An empty code sorts first.
+
+### 5.2 Fiscal day (§13.3.1)
+
+Join `deviceID`, `fiscalDayNo`, the date the day was **opened** (`YYYY-MM-DD`) and the counter lines, all uppercase.
+
+Each counter line is the counter type, currency, tax percentage **or** money type, and value in cents. Leave out counters that are zero. The written sort order is type, then currency alphabetically, then taxID or money type.
+
+**OPEN:** ZIMRA's own sample doesn't follow that order, and contains a stray `L`. See section 6.
+
+### 5.3 Signature
+
+- Prefer ECDSA P-256 with SHA-256; RSA 2048 with SHA-256 is the alternative.
+- Hash **once**. Most libraries hash internally when given a message, so passing them an existing hash can hash it twice. Test this explicitly.
+- **OPEN:** whether ECDSA signatures must be DER or raw `r||s`. The spec sections reviewed don't say. Android and Apple normally return DER; Windows CNG and TPMs return raw values. `core` converts between them.
+
+### 5.4 QR code (§11)
+
+`qrUrl` from config, then `/`, then:
+
+| Part | Format |
+|---|---|
+| deviceID | 10 digits, zero-padded |
+| receiptDate | `ddMMyyyy` |
+| receiptGlobalNo | 10 digits, zero-padded |
+| QR data | First 16 hex characters of the MD5 of the device signature, uppercase |
+
+The printed verification code is the same 16 characters in groups of four, such as `4C8B-E276-6333-0417`.
+
+**OPEN:** the spec describes the MD5 input as the hexadecimal signature. Read this as the raw signature bytes, not the hex text, and confirm by scanning a test receipt.
+
+## 6. Test vectors
+
+`vectors/receipts.json` holds the data. **ZIMRA's published samples can't all be used as they are.** Each hash was recomputed, and this is what reproduces it:
+
+| Sample | Hash reproduced by | Use as a test? |
+|---|---|---|
+| Credit note 2 | The documented rules exactly | **Yes** |
+| Fiscal invoice 1 | An extra space before the previous hash | No |
+| Fiscal invoice 2 | Only the taxes, a space and the previous hash; fields 1 to 6 are missing | No |
+| Credit note 1 | An extra space after the total | No |
+| Debit note 1 | An extra space after the total | No |
+| Debit note 2 | An extra space inside the time | No |
+| Fiscal day | A stray `L` in `USDLCASH`, with counters out of the documented order | No |
+
+A receipt published by an npm package, which says it came from ZIMRA's test environment, also matches the documented rules exactly. That makes two clean receipt vectors and no clean fiscal day vector.
+
+**Never add spaces to the code to make a ZIMRA sample pass.** Get more vectors from receipts that the test environment has accepted, and get a fiscal day vector as early as possible.
+
+A vector may only be added or changed with evidence of where it came from.
+
+## 7. FDMS behaviour to design around
+
+### 7.1 Connection
+
+- Test: `https://fdmsapitest.zimra.co.zw` (Swagger at `/swagger/index.html`)
+- Production: `https://fdmsapi.zimra.co.zw`
+- `verifyTaxpayerInformation`, `registerDevice` and `getServerCertificate` need no client certificate. Treat the rest as needing mutual TLS with the device certificate.
+- Every request carries the device model name and version headers. **OPEN:** confirm the paths, HTTP methods and exact header names in Swagger. The spec text and an existing open-source client disagree on the version header.
+- Calls time out after 30 seconds (§7.4).
+
+### 7.2 Two operating modes
+
+FDMS config says which mode a device is in, and only a ZIMRA officer can change it (§4.4). Model them separately.
+
+| | Online mode | Offline mode |
+|---|---|---|
+| Sends | Each receipt | Files of receipts, up to 3 MB each |
+| Calls | `openDay`, `submitReceipt`, `closeDay`, `getStatus` | `submitFile`, `getFileStatus` |
+| Internet drops | Keep signing, queue, send later in order | Expected; send files later in order |
+| ZIMRA signature on each receipt | Yes | No |
+
+**An online device can keep working during an outage** (§2.2 and §9). The open-day message may be delayed too, but it must arrive before any receipt from that day.
+
+Version 1 supports online mode, including outages. Offline mode comes later.
+
+### 7.3 Numbers
+
+- `receiptCounter` restarts at 1 each fiscal day.
+- `receiptGlobalNo` keeps going for the life of the device. It may only restart at 1 on the first receipt of a day.
+- Receipts are sent one at a time, in order.
+
+### 7.4 Retrying is safe
+
+Sending the same device ID, global number and hash again returns the original receipt ID and ZIMRA signature (§4.7). After a timeout, send the stored receipt again unchanged.
+
+### 7.5 Accepted doesn't mean valid
+
+| Colour | Meaning | Day can close automatically |
+|---|---|---|
+| None | Valid | Yes |
+| Yellow | Minor problem, such as a wrong date | Yes |
+| Grey | An earlier receipt is missing; rechecked when it arrives | No |
+| Red | Major problem, such as a bad signature or wrong total | No |
+
+A day blocked by Red receipts may need a manual close by the supplier in ZIMRA's portal, or by a ZIMRA officer (§2.3). Implement the checks in §8.2.1 locally so this stays rare.
+
+### 7.6 Fiscal day
+
+```
+Closed --openDay--> Opened --closeDay--> CloseInitiated --> Closed
+                       ^                       |
+                       |                       v
+                       +----- fix, retry -- CloseFailed
+```
+
+Closing is asynchronous, so poll `getStatus`. The longest a day may stay open comes from `taxPayerDayMaxHrs` in config; warn before it is reached.
+
+### 7.7 Counters (§6)
+
+By currency: sales, credit notes and debit notes, each by tax, plus the tax on each, plus the balance by money type. Credit note values are negative. Counters reset when the day closes.
+
+Always derive counters from the stored receipts, and check them against the running totals before closing.
+
+## 8. Engine
+
+### 8.1 Submitting a receipt
+
+1. Check the idempotency key. If it was used before, return the earlier result. If the same key arrives with different content, return an error.
+2. Validate locally against the FDMS rules.
+3. Check the clock, the open day and the certificate.
+4. In one transaction: assign numbers, compute the hash, sign, update the counters, save, add to the queue.
+5. Return the receipt data to the app. It can be printed now.
+6. Send from the queue in order, and store the response.
+
+If signing fails in step 4, roll everything back so that no number is lost.
+
+### 8.2 Receipt states
+
+`queued` → `sending` → `accepted`, `accepted_with_errors` or `needs_attention`
+
+Validation failures never get a state, because they never get a number.
+
+### 8.3 Starting up
+
+1. Take the device lock.
+2. Check the database and recompute the chain for the current day.
+3. If online, compare the last global number and day number with `getStatus`.
+4. **FDMS is ahead of the local database:** a backup was probably restored. Block signing and explain how to recover.
+5. **The local database is ahead:** normal after an outage. Resume the queue.
+
+### 8.4 Clock
+
+Block signing if the time is earlier than the previous receipt. Compare with server time whenever there is a response, and warn on large differences.
+
+### 8.5 Storage
+
+SQLite in WAL mode with full sync. Tables: `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt.
+
+Schema upgrades back up the database first and check the chain afterwards.
+
+## 9. Keys and certificates
+
+All signing goes through one interface. Nothing outside it may assume the private key can be read.
+
+```rust
+pub trait Signer: Send + Sync {
+    fn algorithm(&self) -> KeyAlgorithm;
+    fn public_key_der(&self) -> Result<Vec<u8>, SignError>;
+    /// Signs an existing SHA-256 digest. Implementations must not hash again.
+    fn sign_digest(&self, digest: &[u8; 32]) -> Result<Vec<u8>, SignError>;
+    fn protection(&self) -> KeyProtection; // Hardware or Software
+}
+```
+
+| Backend | Order |
+|---|---|
+| Encrypted software key | First |
+| Android Keystore | Second |
+| Windows TPM (CNG) | Third |
+| Linux TPM 2.0, PKCS#11 | Later |
+| Apple Secure Enclave | Later |
+
+- Mutual TLS uses the same key, so the TLS layer must call the `Signer` too. `rustls` allows this.
+- The CSR is PKCS#10 in PEM. Its common name is `ZIMRA-<serial number>-<10-digit device ID>` (§4.2).
+- Start renewing a month before expiry with `issueCertificate`. An expired certificate stops submission.
+- **OPEN:** what to do when a key is lost with its hardware. The spec sections reviewed don't cover it, and `issueCertificate` itself seems to need the current certificate.
+
+## 10. Local API
+
+Bound to `127.0.0.1` by default and described by an OpenAPI file, so any language can generate a client.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/v1/devices` | Register a device |
+| GET | `/v1/devices/{id}/status` | Day, queue, clock, certificate and key protection |
+| POST | `/v1/devices/{id}/days` | Open a day |
+| POST | `/v1/devices/{id}/days/current/close` | Close the day |
+| POST | `/v1/devices/{id}/receipts` | Submit an invoice, credit note or debit note |
+| GET | `/v1/devices/{id}/receipts/{globalNo}` | Get a receipt and its state |
+| GET | `/v1/health` | Health check |
+
+`POST /receipts` requires an `Idempotency-Key` header. Money is sent as strings, such as `"10.00"`, never as JSON numbers.
+
+Example response:
+
+```json
+{
+  "state": "queued",
+  "fiscalDayNo": 84,
+  "receiptCounter": 12,
+  "receiptGlobalNo": 432,
+  "receiptHash": "...",
+  "qrUrl": "https://...",
+  "verificationCode": "4C8B-E276-6333-0417"
+}
+```
+
+Errors have a stable `code`, a plain message, and the matching FDMS rule where there is one.
+
+### Security
+
+- Every call needs a token, created at install and stored with restricted permissions.
+- Reject unexpected `Host` and `Origin` headers, so web pages can't call the service.
+- Listening on another address needs an explicit setting and TLS.
+- Buyer details are personal data. Keep them out of logs and support exports.
+
+### Command line
+
+```
+tela register
+tela open-day
+tela submit receipt.json
+tela status
+tela close-day
+tela support-export
+```
+
+## 11. Testing
+
+| Layer | How |
+|---|---|
+| Core | Vectors, plus randomised tests for sorting, formatting and rounding |
+| Engine | Fake FDMS that can time out, drop responses, reject, return Red or Grey, and fail a close |
+| Crash safety | Kill the process at every step of 8.1, restart, and check the chain |
+| Real FDMS | Manual run against the test environment before each release |
+| Platforms | Same vectors on Windows, Linux and Android |
+
+Property that must always hold: **after any crash, timeout or retry, there are no gaps or duplicates, and every hash links to the one before it.**
+
+## 12. Milestones
+
+1. **Core.** Both clean vectors pass, along with QR and counter tests.
+2. **Android check.** Sign one receipt on a phone in airplane mode; the hash matches desktop. This proves the mobile route early.
+3. **Test environment.** Register, open, submit an invoice and a credit note, close cleanly. Settles most OPEN items and gives new vectors.
+4. **Service.** API, queue, recovery, fake FDMS, crash tests.
+5. **`v0.1` public release.** Test environment only, clearly labelled.
+6. **Android**, with Keystore.
+7. **Offline mode**, Windows TPM, iOS.
+8. **`v1.0`** after real use by outside testers.
+
+ZIMRA still has to approve sample documents before a taxpayer goes live. Using Tela is not approval.
+
+## 13. Open questions
+
+| # | Question | Settle with |
+|---|---|---|
+| 1 | Are ECDSA signatures DER or raw `r\|\|s`? | Test environment |
+| 2 | Counter order: currency before taxID, as written, or as in the sample? | Test environment, closing a day with two currencies and two taxes |
+| 3 | Is the `L` before the money type a typo? The sample has `USDLCASH` but `ZWLCASH`, which suggests it is. An existing client always adds an `L`. | Test environment |
+| 4 | Are money types sorted by enum number or alphabetically? | Test environment, day with cash and card |
+| 5 | Endpoint paths, methods and header names | Swagger |
+| 6 | Is the QR MD5 taken over raw signature bytes? | Scan a test receipt |
+| 7 | Recovery after a lost key | ZIMRA |
+| 8 | How a Red receipt should be corrected | ZIMRA |
+| 9 | Rounding method, and how much difference FDMS tolerates | Test environment |
+| 10 | Licence: Apache-2.0 (suggested), or MPL-2.0 to keep changes to these files open | Maintainer, before the first outside contribution |
+
+Settle 1 to 4 first. A wrong answer to any of them means rejected receipts or days that won't close.
+
+## 14. Where knowledge may come from
+
+Only ZIMRA's public documents, the project's own test-environment results, and openly licensed code used within its licence. No code, keys, documents or data from any employer or client.
