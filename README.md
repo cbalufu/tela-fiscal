@@ -13,7 +13,7 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 - receipt signing strings, hashes and the chain between receipts
 - fiscal counters, derived from receipts
 - fiscal day signing strings and hashes (**provisional**: ZIMRA's own samples contradict the written rules)
-- ECDSA P-256 signatures, in both encodings that key stores use
+- ECDSA P-256 and RSA 2048 signatures, each checked before use
 - QR code text and the printed verification code
 
 [DESIGN.md](DESIGN.md) has the full plan and the open questions. [`vectors/`](vectors/README.md) has test data that any language can use, including which of ZIMRA's published samples are wrong and why.

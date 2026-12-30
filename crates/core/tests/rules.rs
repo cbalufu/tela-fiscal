@@ -2,12 +2,17 @@
 
 #![allow(clippy::arithmetic_side_effects)]
 use std::error::Error;
+use std::sync::OnceLock;
 
-use p256::ecdsa::signature::Signer as _;
+use getrandom::SysRng;
 use p256::ecdsa::signature::hazmat::PrehashSigner;
+use p256::ecdsa::signature::{Keypair, SignatureEncoding, Signer as _, Verifier};
 use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::EncodePublicKey;
 use proptest::prelude::*;
+use rsa::pkcs1v15::SigningKey as RsaSigningKey;
+use rsa::rand_core::UnwrapErr;
+use sha2::Sha256;
 use tela_fiscal_core::*;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
@@ -306,30 +311,54 @@ fn a_receipt_that_does_not_balance_counts_nothing() -> Result {
 
 // --- Signatures ---------------------------------------------------------
 
+#[derive(Clone)]
+enum TestKey {
+    Ecdsa(SigningKey),
+    Rsa(RsaSigningKey<Sha256>),
+}
+
 struct TestSigner {
-    key: SigningKey,
+    key: TestKey,
+    claims: KeyAlgorithm,
     hashes_again: bool,
+}
+
+fn refused(error: impl ToString) -> SignError {
+    SignError::KeyStore(error.to_string())
 }
 
 impl Signer for TestSigner {
     fn algorithm(&self) -> KeyAlgorithm {
-        KeyAlgorithm::EcdsaP256
+        self.claims
     }
 
     fn public_key_der(&self) -> std::result::Result<Vec<u8>, SignError> {
-        let der = self.key.verifying_key().to_public_key_der();
-        Ok(der.map_err(|_| SignError::BadPublicKey)?.into_vec())
+        let der = match &self.key {
+            TestKey::Ecdsa(key) => key.verifying_key().to_public_key_der(),
+            TestKey::Rsa(key) => key.verifying_key().to_public_key_der(),
+        };
+        Ok(der.map_err(refused)?.into_vec())
     }
 
-    fn sign_digest(&self, digest: &[u8; 32]) -> std::result::Result<EcdsaSignature, SignError> {
-        let signature: Signature = if self.hashes_again {
-            self.key.sign(digest)
-        } else {
-            self.key
-                .sign_prehash(digest)
-                .map_err(|e| SignError::KeyStore(e.to_string()))?
-        };
-        EcdsaSignature::from_raw(&signature.to_bytes())
+    fn sign_digest(&self, digest: &[u8; 32]) -> std::result::Result<Signed, SignError> {
+        match &self.key {
+            TestKey::Ecdsa(key) => {
+                let signature: Signature = if self.hashes_again {
+                    key.sign(digest)
+                } else {
+                    key.sign_prehash(digest).map_err(refused)?
+                };
+                EcdsaSignature::from_raw(&signature.to_bytes()).map(Signed::EcdsaP256)
+            }
+            TestKey::Rsa(key) => {
+                let signature = if self.hashes_again {
+                    key.sign(digest)
+                } else {
+                    key.sign_prehash(digest).map_err(refused)?
+                };
+                RsaSignature::from_bytes(&signature.to_vec()).map(Signed::Rsa2048)
+            }
+        }
     }
 
     fn protection(&self) -> KeyProtection {
@@ -337,38 +366,103 @@ impl Signer for TestSigner {
     }
 }
 
-fn signer(hashes_again: bool) -> Result<TestSigner> {
-    Ok(TestSigner {
-        key: SigningKey::from_slice(&[7; 32])?,
+/// Making an RSA key is slow, so the tests share one.
+fn rsa_key() -> Result<RsaSigningKey<Sha256>> {
+    static KEY: OnceLock<Option<RsaSigningKey<Sha256>>> = OnceLock::new();
+    let key = KEY.get_or_init(|| new_rsa_key(2048).ok()).clone();
+    key.ok_or_else(|| "could not make an RSA key".into())
+}
+
+fn new_rsa_key(bits: usize) -> Result<RsaSigningKey<Sha256>> {
+    let key = rsa::PrivateKey::new(&mut UnwrapErr(SysRng), bits)?;
+    Ok(RsaSigningKey::new(key))
+}
+
+fn ecdsa_key() -> Result<SigningKey> {
+    Ok(SigningKey::from_slice(&[7; 32])?)
+}
+
+fn signer(key: TestKey, hashes_again: bool) -> TestSigner {
+    let claims = match key {
+        TestKey::Ecdsa(_) => KeyAlgorithm::EcdsaP256,
+        TestKey::Rsa(_) => KeyAlgorithm::Rsa2048,
+    };
+    TestSigner {
+        key,
+        claims,
         hashes_again,
-    })
+    }
+}
+
+// In the next two, `verify` hashes the message itself, as FDMS does.
+
+#[test]
+fn an_ecdsa_signature_covers_the_signing_string_hashed_once() -> Result {
+    let (day, key) = (busy_day()?, ecdsa_key()?);
+    let signature = sign(&signer(TestKey::Ecdsa(key.clone()), false), &day.hash())?;
+    let parsed = Signature::from_der(signature.as_bytes())?;
+    key.verifying_key()
+        .verify(day.signing_string().as_bytes(), &parsed)?;
+    Ok(())
 }
 
 #[test]
-fn a_signature_covers_the_signing_string_hashed_once() -> Result {
-    use p256::ecdsa::signature::Verifier;
-
-    let day = busy_day()?;
-    let signer = signer(false)?;
-    let signature = sign(&signer, &day.hash())?;
-    // `verify` hashes the message itself, as FDMS does.
-    let parsed = Signature::from_der(signature.as_bytes())?;
-    signer
-        .key
-        .verifying_key()
+fn an_rsa_signature_covers_the_signing_string_hashed_once() -> Result {
+    let (day, key) = (busy_day()?, rsa_key()?);
+    let signature = sign(&signer(TestKey::Rsa(key.clone()), false), &day.hash())?;
+    assert_eq!(signature.as_bytes().len(), 256);
+    let parsed = rsa::pkcs1v15::Signature::try_from(signature.as_bytes())?;
+    key.verifying_key()
         .verify(day.signing_string().as_bytes(), &parsed)?;
     Ok(())
 }
 
 #[test]
 fn a_signer_that_hashes_twice_is_caught() -> Result {
-    let result = sign(&signer(true)?, &busy_day()?.hash());
-    assert_eq!(result, Err(SignError::DoesNotVerify));
+    let hash = busy_day()?.hash();
+    for key in [TestKey::Ecdsa(ecdsa_key()?), TestKey::Rsa(rsa_key()?)] {
+        assert_eq!(
+            sign(&signer(key, true), &hash),
+            Err(SignError::DoesNotVerify)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_signer_that_misstates_its_key_is_caught() -> Result {
+    let hash = busy_day()?.hash();
+    let cases = [
+        (TestKey::Ecdsa(ecdsa_key()?), KeyAlgorithm::Rsa2048),
+        (TestKey::Rsa(rsa_key()?), KeyAlgorithm::EcdsaP256),
+    ];
+    for (key, claims) in cases {
+        let mut signer = signer(key, false);
+        signer.claims = claims;
+        assert_eq!(sign(&signer, &hash), Err(SignError::WrongAlgorithm(claims)));
+    }
+    Ok(())
+}
+
+/// Any other key size makes a signature that FDMS would refuse.
+#[test]
+fn an_rsa_key_of_another_size_is_refused() -> Result {
+    let signer = signer(TestKey::Rsa(new_rsa_key(1024)?), false);
+    assert_eq!(
+        sign(&signer, &busy_day()?.hash()),
+        Err(SignError::Malformed)
+    );
     Ok(())
 }
 
 #[test]
 fn malformed_signatures_are_refused() {
+    for length in [0, 255, 257] {
+        assert_eq!(
+            RsaSignature::from_bytes(&vec![1; length]),
+            Err(SignError::Malformed)
+        );
+    }
     assert_eq!(
         EcdsaSignature::from_raw(&[1; 63]),
         Err(SignError::Malformed)

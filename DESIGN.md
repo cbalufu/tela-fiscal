@@ -110,7 +110,7 @@ Each counter line is the counter type, currency, tax percentage **or** money typ
 
 ### 5.3 Signature
 
-- Prefer ECDSA P-256 with SHA-256; RSA 2048 with SHA-256 is the alternative.
+- Prefer ECDSA P-256 with SHA-256; RSA 2048 with SHA-256 is the alternative. `core` supports both. Question 1 in section 13 affects only ECDSA, because an RSA signature has one encoding.
 - Hash **once**. Most libraries hash internally when given a message, so passing them an existing hash can hash it twice. Test this explicitly.
 - **OPEN:** whether ECDSA signatures must be DER or raw `r||s`. The spec doesn't say. Android and Apple normally return DER; Windows CNG and TPMs return raw values. `core` converts between them, and sends DER on the evidence in section 13.
 - `core` checks every new signature against the signer's own public key, so a signer that hashes twice is caught before the receipt takes a number.
@@ -263,12 +263,12 @@ pub trait Signer: Send + Sync {
     fn algorithm(&self) -> KeyAlgorithm;
     fn public_key_der(&self) -> Result<Vec<u8>, SignError>;
     /// Signs an existing SHA-256 digest. Implementations must not hash again.
-    fn sign_digest(&self, digest: &[u8; 32]) -> Result<EcdsaSignature, SignError>;
+    fn sign_digest(&self, digest: &[u8; 32]) -> Result<Signed, SignError>; // ECDSA or RSA
     fn protection(&self) -> KeyProtection; // Hardware or Software
 }
 ```
 
-`EcdsaSignature` can only be built with `from_der` or `from_raw`, so each backend has to say which encoding it returns. Plain bytes would leave that to be guessed.
+`Signed` holds an `EcdsaSignature` or an `RsaSignature`. `EcdsaSignature` can only be built with `from_der` or `from_raw`, so each backend has to say which encoding it returns. Plain bytes would leave that to be guessed.
 
 | Backend | Order |
 |---|---|

@@ -19,3 +19,7 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 arithmetic_side_effects = "deny"
+
+# Making an RSA key takes many seconds without this, and the tests make one.
+[profile.dev.package."*"]
+opt-level = 2

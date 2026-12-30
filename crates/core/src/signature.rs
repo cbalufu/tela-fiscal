@@ -4,18 +4,33 @@ use core::fmt;
 use core::str::FromStr;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use p256::ecdsa::signature::hazmat::PrehashVerifier;
+use p256::ecdsa::signature::{SignatureEncoding, hazmat::PrehashVerifier};
 use p256::ecdsa::{Signature, VerifyingKey};
 use p256::pkcs8::DecodePublicKey;
+use rsa::pkcs1v15;
+use rsa::traits::PublicKeyParts;
+use sha2::Sha256;
 
 use crate::types::{FiscalHash, InvalidValue};
 
 /// The kind of key a device signs with.
+///
+/// These are the two that ZIMRA accepts (§4.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum KeyAlgorithm {
-    /// ECDSA on P-256 with SHA-256, which ZIMRA prefers.
+    /// ECDSA on P-256 with SHA-256, which ZIMRA lists first.
     EcdsaP256,
+    /// RSA with a 2048-bit key and SHA-256, using PKCS#1 v1.5 padding.
+    Rsa2048,
+}
+
+impl fmt::Display for KeyAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::EcdsaP256 => "P-256",
+            Self::Rsa2048 => "2048-bit RSA",
+        })
+    }
 }
 
 /// Where a private key lives.
@@ -33,12 +48,15 @@ pub enum SignError {
     /// The key store refused or failed.
     #[error("the key store could not sign: {0}")]
     KeyStore(String),
-    /// Bytes that are not a P-256 signature in the stated encoding.
-    #[error("the signer returned bytes that are not a P-256 signature")]
+    /// Bytes that are not a signature in the stated encoding.
+    #[error("the signer returned bytes that are not a signature of the stated kind")]
     Malformed,
-    /// The public key could not be read.
-    #[error("the signer's public key is not a P-256 key")]
-    BadPublicKey,
+    /// The public key could not be read, or is not the kind the signer states.
+    #[error("the signer's public key is not a {0} key")]
+    BadPublicKey(KeyAlgorithm),
+    /// The signature is of a different kind from the key.
+    #[error("the signer holds a {0} key but returned another kind of signature")]
+    WrongAlgorithm(KeyAlgorithm),
     /// The signature does not match its own key and hash. The usual cause is a
     /// signer that hashed the digest a second time.
     #[error("the signature does not verify; the signer may be hashing twice")]
@@ -55,10 +73,11 @@ pub trait Signer: Send + Sync {
 
     /// Signs an existing SHA-256 digest. Implementations must not hash again.
     ///
-    /// Key stores disagree on how to encode the result, so the implementation
-    /// names the encoding by choosing [`EcdsaSignature::from_der`] or
-    /// [`EcdsaSignature::from_raw`].
-    fn sign_digest(&self, digest: &[u8; 32]) -> Result<EcdsaSignature, SignError>;
+    /// Key stores disagree on how to encode ECDSA, so the implementation names
+    /// the encoding by choosing [`EcdsaSignature::from_der`] or
+    /// [`EcdsaSignature::from_raw`]. RSA has one encoding,
+    /// [`RsaSignature::from_bytes`].
+    fn sign_digest(&self, digest: &[u8; 32]) -> Result<Signed, SignError>;
 
     /// Where the key lives.
     fn protection(&self) -> KeyProtection;
@@ -69,13 +88,67 @@ pub trait Signer: Send + Sync {
 /// A bad signature is a Red receipt that blocks closing the day, so it has to
 /// be caught here, before the receipt takes a number.
 pub fn sign(signer: &dyn Signer, hash: &FiscalHash) -> Result<DeviceSignature, SignError> {
-    let KeyAlgorithm::EcdsaP256 = signer.algorithm();
-    let key = VerifyingKey::from_public_key_der(&signer.public_key_der()?)
-        .map_err(|_| SignError::BadPublicKey)?;
-    let signature = signer.sign_digest(hash.as_bytes())?;
-    key.verify_prehash(hash.as_bytes(), &signature.0)
-        .map_err(|_| SignError::DoesNotVerify)?;
-    Ok(signature.to_device_signature())
+    let algorithm = signer.algorithm();
+    let key = signer.public_key_der()?;
+    let bad_key = SignError::BadPublicKey(algorithm);
+    let digest = hash.as_bytes();
+    let verified = match (algorithm, signer.sign_digest(digest)?) {
+        (KeyAlgorithm::EcdsaP256, Signed::EcdsaP256(signature)) => {
+            VerifyingKey::from_public_key_der(&key)
+                .map_err(|_| bad_key)?
+                .verify_prehash(digest, &signature.0)
+                .map(|()| signature.to_device_signature())
+        }
+        (KeyAlgorithm::Rsa2048, Signed::Rsa2048(signature)) => {
+            let key = rsa::PublicKey::from_public_key_der(&key)
+                .ok()
+                .filter(|key| key.n().bit_width() == RSA_BITS)
+                .ok_or(bad_key)?;
+            pkcs1v15::VerifyingKey::<Sha256>::new(key)
+                .verify_prehash(digest, &signature.0)
+                .map(|()| signature.to_device_signature())
+        }
+        (KeyAlgorithm::EcdsaP256, Signed::Rsa2048(_))
+        | (KeyAlgorithm::Rsa2048, Signed::EcdsaP256(_)) => {
+            return Err(SignError::WrongAlgorithm(algorithm));
+        }
+    };
+    verified.map_err(|_| SignError::DoesNotVerify)
+}
+
+/// The only RSA key size ZIMRA accepts.
+const RSA_BITS: u32 = 2048;
+/// An RSA signature is as long as its key.
+const RSA_BYTES: usize = 256;
+
+/// What a signer returns, before it is encoded for FDMS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Signed {
+    /// From a P-256 key.
+    EcdsaP256(EcdsaSignature),
+    /// From a 2048-bit RSA key.
+    Rsa2048(RsaSignature),
+}
+
+/// An RSA 2048 signature with PKCS#1 v1.5 padding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RsaSignature(pkcs1v15::Signature);
+
+impl RsaSignature {
+    /// Reads the 256 bytes that every key store returns.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, SignError> {
+        if bytes.len() != RSA_BYTES {
+            return Err(SignError::Malformed);
+        }
+        pkcs1v15::Signature::try_from(bytes)
+            .map(Self)
+            .map_err(|_| SignError::Malformed)
+    }
+
+    /// The bytes to send to FDMS.
+    pub fn to_device_signature(&self) -> DeviceSignature {
+        DeviceSignature(self.0.to_vec())
+    }
 }
 
 /// A P-256 signature, free of any one encoding.

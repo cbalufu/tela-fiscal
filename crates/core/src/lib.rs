@@ -22,7 +22,8 @@ pub use receipt::{
     TaxLinesError,
 };
 pub use signature::{
-    DeviceSignature, EcdsaSignature, KeyAlgorithm, KeyProtection, SignError, Signer, sign,
+    DeviceSignature, EcdsaSignature, KeyAlgorithm, KeyProtection, RsaSignature, SignError, Signed,
+    Signer, sign,
 };
 pub use types::{
     Cents, Currency, DeviceId, FiscalDayNo, FiscalHash, InvalidValue, LocalDate, LocalDateTime,
