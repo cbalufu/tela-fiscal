@@ -5,7 +5,7 @@ mod registration;
 mod tls;
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
@@ -25,6 +25,8 @@ use crate::fdms::{Fdms, FdmsAnswer, FdmsRequest};
 /// FDMS itself says that a call can take 30 seconds (§7.4). The rest is for a
 /// slow line. It covers everything from the name lookup to the last byte.
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// How long to wait for the time alone, because a sale waits for it too.
+const CLOCK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Far more than FDMS sends.
 const LONGEST_ANSWER: u64 = 1024 * 1024;
 
@@ -187,17 +189,30 @@ impl Connection {
     /// answer. `None` until there is one. The time the answer took counts too, so
     /// a few seconds mean nothing.
     pub fn clock_difference(&self) -> Option<i64> {
-        *self
-            .http
-            .clock_difference
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.http.compared().map(|last| last.difference)
+    }
+
+    /// How many seconds this machine's clock is ahead of FDMS's now. FDMS is
+    /// only asked if the last answer and the time since say that it is more than
+    /// `allowed`. `None` if it isn't, or if FDMS can't confirm it.
+    pub(crate) fn clock_ahead(&self, device: DeviceId, allowed: i64) -> Option<i64> {
+        let too_far = |ahead: &i64| *ahead > allowed;
+        self.http.compared()?.ahead_now().filter(too_far)?;
+        // The clock may have been set right since. The computer may also have
+        // slept, which some systems leave out of the time since.
+        let request = FdmsRequest {
+            device,
+            operation: "GetStatus",
+            body: None,
+        };
+        self.http.send(&request.path(), None, CLOCK_TIMEOUT).ok()?;
+        self.http.compared()?.ahead_now().filter(too_far)
     }
 }
 
 impl Fdms for Connection {
     fn call(&self, request: &FdmsRequest<'_>) -> Result<FdmsAnswer, String> {
-        self.http.send(&request.path(), request.body)
+        self.http.send(&request.path(), request.body, TIMEOUT)
     }
 }
 
@@ -206,7 +221,25 @@ struct Http {
     agent: Agent,
     address: String,
     model: DeviceModel,
-    clock_difference: Mutex<Option<i64>>,
+    compared: Mutex<Option<Compared>>,
+}
+
+/// This machine's clock beside FDMS's, at an answer.
+#[derive(Clone, Copy)]
+struct Compared {
+    /// How many seconds FDMS's was ahead.
+    difference: i64,
+    ours: LocalDateTime,
+    at: Instant,
+}
+
+impl Compared {
+    /// How far this machine's clock is ahead now, wherever it was set since.
+    fn ahead_now(self) -> Option<i64> {
+        let passed = i64::try_from(self.at.elapsed().as_secs()).ok()?;
+        let shown = SystemClock.now()?.seconds_since(self.ours);
+        shown.checked_sub(passed)?.checked_sub(self.difference)
+    }
 }
 
 impl Http {
@@ -217,7 +250,6 @@ impl Http {
             // FDMS doesn't redirect, and a receipt must not go anywhere else.
             .max_redirects(0)
             .https_only(true)
-            .timeout_global(Some(TIMEOUT))
             .user_agent("tela-fiscal")
             .accept("application/json")
             .build();
@@ -229,13 +261,22 @@ impl Http {
             agent: Agent::with_parts(config, connector, DefaultResolver::default()),
             address: server.address.clone(),
             model: model.clone(),
-            clock_difference: Mutex::new(None),
+            compared: Mutex::new(None),
         }
+    }
+
+    fn compared(&self) -> Option<Compared> {
+        *self.compared.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Any failure before the whole answer is here is an error. FDMS may have
     /// done what was asked by then.
-    fn send(&self, path: &str, body: Option<&str>) -> Result<FdmsAnswer, String> {
+    fn send(
+        &self,
+        path: &str,
+        body: Option<&str>,
+        timeout: Duration,
+    ) -> Result<FdmsAnswer, String> {
         let url = format!("{}{path}", self.address);
         let (name, version) = (self.model.name(), self.model.version());
         let result = match body {
@@ -245,12 +286,18 @@ impl Http {
                 .header("DeviceModelName", name)
                 .header("DeviceModelVersion", version)
                 .header("Content-Type", "application/json")
+                .config()
+                .timeout_global(Some(timeout))
+                .build()
                 .send(body),
             None => self
                 .agent
                 .get(url)
                 .header("DeviceModelName", name)
                 .header("DeviceModelVersion", version)
+                .config()
+                .timeout_global(Some(timeout))
+                .build()
                 .call(),
         };
         let mut response = result.map_err(|error| error.to_string())?;
@@ -260,15 +307,12 @@ impl Http {
             .limit(LONGEST_ANSWER)
             .read_to_string()
             .map_err(|error| error.to_string())?;
-        let difference = response
+        let compared = response
             .headers()
             .get("date")
-            .and_then(|date| ahead_of_us(date.to_str().ok()?));
-        if difference.is_some() {
-            *self
-                .clock_difference
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = difference;
+            .and_then(|date| compare(date.to_str().ok()?));
+        if compared.is_some() {
+            *self.compared.lock().unwrap_or_else(PoisonError::into_inner) = compared;
         }
         Ok(FdmsAnswer {
             status: response.status().as_u16(),
@@ -277,15 +321,19 @@ impl Http {
     }
 }
 
-/// How far a `Date` header is ahead of this machine's clock.
-fn ahead_of_us(header: &str) -> Option<i64> {
-    let now = SystemClock.now()?;
+/// Compares a `Date` header with this machine's clock.
+fn compare(header: &str) -> Option<Compared> {
+    let ours = SystemClock.now()?;
     // The header is in UTC, but reading it as local time makes it two hours early.
     let in_zimbabwe =
         LocalDateTime::in_zimbabwe(0)?.seconds_since("1970-01-01T00:00:00".parse().ok()?);
-    http_date(header)?
-        .seconds_since(now)
-        .checked_add(in_zimbabwe)
+    Some(Compared {
+        difference: http_date(header)?
+            .seconds_since(ours)
+            .checked_add(in_zimbabwe)?,
+        ours,
+        at: Instant::now(),
+    })
 }
 
 /// Reads `Wed, 30 Dec 2026 11:58:03 GMT`, without converting it.

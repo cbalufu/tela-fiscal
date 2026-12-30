@@ -307,6 +307,8 @@ A day that was closed by hand in ZIMRA's portal is marked closed here too, as lo
 
 If the clock has not passed the last receipt's date, date the new one a second after it. Block signing if that would put it more than 60 seconds ahead of the clock. `core` does this in `receipt_date`. `Connection::clock_difference` compares it with FDMS's `Date` header at each answer. The app has to warn on large differences.
 
+**More than five minutes ahead of FDMS, Tela opens no day and issues no receipt.** A wrong date can't be taken back once it is signed, and once the clock is set right, nothing can be signed until real time has caught up. Before refusing, Tela asks FDMS for the time again. Without an answer it doesn't refuse, because a shop has to be able to sell offline. The limit is Tela's choice and can be changed: what FDMS allows is question 19.
+
 ### 8.5 Storage
 
 The engine reaches storage through one internal interface. Tela supports a fixed set of databases, built in this order:
@@ -557,7 +559,7 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 | 16 | If the answer to `issueCertificate` is lost, does the old certificate still work? If not, the device is locked out until its activation is reset | Test environment |
 | 17 | Which TLS versions and ciphers does FDMS offer? Tela needs TLS 1.2 with ECDHE and AES-GCM or ChaCha20, or TLS 1.3, and FDMS must ask for the certificate during the handshake | Test environment |
 | 18 | Is the test environment's own certificate from an authority on Mozilla's list? | Test environment |
-| 19 | How far ahead of FDMS's clock can a receipt be dated? Tela reports the difference, but signs whatever it is | Test environment |
+| 19 | How far ahead of FDMS's clock can a receipt be dated? Tela stops at five minutes | Test environment |
 
 ### Evidence so far
 
@@ -579,7 +581,7 @@ None of this replaces running Tela itself against the test environment. "The ear
 | 15 | Open | The product built on the earlier client signs them again in the next day, under the same global numbers. Tela never signs a saved receipt twice, so it doesn't | Leaves them in the queue |
 | 17 | Likely fine | The earlier client connects with Go's TLS, which also refuses to be asked for a certificate after the handshake. Go accepts some older ciphers that Tela doesn't | Offers TLS 1.2 and 1.3 |
 | 18 | Likely yes | The earlier client connects with the system's list of authorities and no extra one | Uses Mozilla's list |
-| 19 | Open | The product built on the earlier client refuses to sign when its clock is more than five minutes ahead. That limit is its own choice, not ZIMRA's | Warns in `tela status` and gives the difference in the API |
+| 19 | Open | The product built on the earlier client refuses to sign when its clock is more than five minutes ahead. That limit is its own choice, not ZIMRA's | Does the same (section 8.4) |
 
 Settle 1 and 2 first. A wrong answer to either means rejected receipts or days that won't close.
 

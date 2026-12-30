@@ -45,6 +45,7 @@ pub(crate) fn run(
     // With one rate, both lines use it.
     let second = taxes.get(1).unwrap_or(first);
 
+    device.check_clock(connection);
     match device.open_day() {
         Ok(day) => person.tell(&format!("Opened day {}.", day.day_no)),
         Err(EngineError::DayAlreadyOpen) => person.tell("Carrying on with the open day."),

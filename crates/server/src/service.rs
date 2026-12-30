@@ -276,6 +276,7 @@ impl Service {
                     .ok_or(Code::IdempotencyKeyMissing)?
                     .parse()?;
                 let receipt = new_receipt(&request.body)?;
+                device.ready.device.check_clock(&device.ready.connection);
                 let saved = device.ready.device.submit(&key, &receipt)?;
                 device.wake();
                 issued(&saved).map(ok)

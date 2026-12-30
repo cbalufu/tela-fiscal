@@ -605,7 +605,7 @@
               "secondsBehindFdms": {
                 "type": "integer",
                 "format": "int64",
-                "description": "How far this machine's clock was behind FDMS's at the last answer. Negative if it is ahead. Left out until FDMS has answered. Warn if it is more than about 30 either way."
+                "description": "How far this machine's clock was behind FDMS's at the last answer. Negative if it is ahead. Left out until FDMS has answered. Warn if it is more than about 30 either way. More than 300 ahead, Tela refuses new days and receipts with `clock_wrong`."
               }
             }
           },

@@ -351,6 +351,9 @@ fn submit(
         .map_err(|error| format!("the receipt file can't be read: {error}"))?;
     let receipt = crate::json::new_receipt(&json)?;
     let (_engine, ready) = open(options, person, server)?;
+    // Asks for the time as well. Without an answer, the receipt is still issued.
+    let _ = ready.device.fdms_status(&ready.connection);
+    ready.device.check_clock(&ready.connection);
     // An invoice number is never used twice, so it can serve as the key.
     let saved = ready
         .device

@@ -1,7 +1,7 @@
 //! Opening days and issuing receipts for one device.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tela_fiscal_core::{
     Cents, ChainLink, CounterKey, DayCounters, DeviceId, FiscalDayNo, LocalDateTime, OpenDay,
@@ -10,6 +10,7 @@ use tela_fiscal_core::{
 };
 
 use crate::config::DeviceConfig;
+use crate::connection::Connection;
 use crate::engine::Shared;
 use crate::error::EngineError;
 use crate::fdms::{self, Fdms, FdmsRequest, FdmsStatus};
@@ -26,7 +27,13 @@ pub struct Device {
     /// Held while talking to FDMS, so that messages go one at a time. True once
     /// FDMS's numbers have been compared with this database's.
     pub(crate) talking: Mutex<bool>,
+    /// How many seconds ahead the clock is, if that is too far to sign.
+    clock_ahead: Mutex<Option<i64>>,
 }
+
+/// How many seconds the clock may be ahead of FDMS's. Tela's own choice: what
+/// FDMS allows isn't known (question 19 in DESIGN.md).
+const MOST_AHEAD: i64 = 300;
 
 /// Where a device stands according to this database alone, so it also works
 /// without a connection.
@@ -101,6 +108,7 @@ impl Device {
             lock,
             signer,
             talking: Mutex::new(false),
+            clock_ahead: Mutex::new(None),
         })
     }
 
@@ -190,6 +198,21 @@ impl Device {
                 blocked: tx.blocked(self.id)?,
             })
         })
+    }
+
+    /// Compares the machine's clock with FDMS's. While it is more than five
+    /// minutes ahead, [`Device::open_day`] and [`Device::submit`] refuse, so call
+    /// this before them. It only asks FDMS if the clock looks wrong. Without an
+    /// answer nothing is refused, because a shop has to be able to sell offline.
+    pub fn check_clock(&self, connection: &Connection) {
+        let ahead = connection.clock_ahead(self.id, MOST_AHEAD);
+        *self.clock_ahead() = ahead;
+    }
+
+    fn clock_ahead(&self) -> MutexGuard<'_, Option<i64>> {
+        self.clock_ahead
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Opens a fiscal day. It works without a connection: the message to FDMS
@@ -370,6 +393,9 @@ impl Device {
         previous: Option<LocalDateTime>,
         certificate_valid_till: LocalDateTime,
     ) -> Result<LocalDateTime, EngineError> {
+        if let Some(ahead) = *self.clock_ahead() {
+            return Err(EngineError::ClockAhead(ahead));
+        }
         let now = self.shared.clock.now().ok_or(EngineError::NoClock)?;
         let date = receipt_date(now, previous)?;
         if date > certificate_valid_till {

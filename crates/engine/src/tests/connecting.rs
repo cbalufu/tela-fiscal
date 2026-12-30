@@ -300,6 +300,42 @@ fn the_clocks_are_compared() -> Result {
     Ok(())
 }
 
+#[test]
+fn a_clock_far_ahead_stops_signing_until_it_is_right() -> Result {
+    const PAST: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
+    let rig = Rig::new()?;
+    let connection = rig.connect(&rig.register()?, signer())?;
+    rig.engine
+        .add_device_from_fdms(device_id()?, &connection, None)?;
+    let device = rig.engine.device(device_id()?, signer())?;
+    device.refresh_config(&connection)?;
+    let asked = || rig.fdms.seen().len();
+    // Nothing is known yet, so nothing is asked or refused.
+    let before = asked();
+    device.check_clock(&connection);
+    assert_eq!(asked(), before);
+    device.open_day()?;
+    let first = device.submit(&key_of("1")?, &sale("1")?)?;
+
+    rig.fdms.set_date(PAST);
+    device.fdms_status(&connection)?;
+    device.check_clock(&connection);
+    let refused = device.submit(&key_of("2")?, &sale("2")?);
+    assert!(matches!(refused, Err(EngineError::ClockAhead(_))));
+    // A receipt that was issued before can still be asked for again.
+    assert_eq!(device.submit(&key_of("1")?, &sale("1")?)?, first);
+
+    // The clock was set right, which the next check finds out by asking.
+    rig.fdms.set_date("Tue, 01 Jan 2999 00:00:00 GMT");
+    let before = asked();
+    device.check_clock(&connection);
+    assert_eq!(asked(), before + 1);
+    device.submit(&key_of("2")?, &sale("2")?)?;
+    device.check_clock(&connection);
+    assert_eq!(asked(), before + 1);
+    Ok(())
+}
+
 /// A 2048-bit RSA key made for this run.
 struct RsaSigner;
 

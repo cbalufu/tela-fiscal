@@ -109,5 +109,6 @@ pub(crate) fn open_day(device: &Device, connection: &Connection) -> Result<Opene
         }) => {}
         Err(error) => return Err(error),
     }
+    device.check_clock(connection);
     device.open_day()
 }
