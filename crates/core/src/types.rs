@@ -7,7 +7,7 @@ use core::fmt;
 use core::str::FromStr;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, TimeDelta};
 use sha2::{Digest, Sha256};
 
 /// A value that cannot be used in signed data, and what was expected.
@@ -20,7 +20,7 @@ pub struct InvalidValue {
     pub expected: &'static str,
 }
 
-const fn invalid(what: &'static str, expected: &'static str) -> InvalidValue {
+pub(crate) const fn invalid(what: &'static str, expected: &'static str) -> InvalidValue {
     InvalidValue { what, expected }
 }
 
@@ -32,18 +32,15 @@ fn digits(s: &str) -> Option<u64> {
     s.parse().ok()
 }
 
-/// Parses a plain decimal with at most two places into hundredths.
-fn hundredths(s: &str) -> Option<u64> {
-    let (whole, fraction) = match s.split_once('.') {
-        Some((whole, fraction)) => (whole, fraction),
-        None => (s, "0"),
-    };
-    let fraction = match fraction.len() {
-        1 => digits(fraction)?.checked_mul(10)?,
-        2 => digits(fraction)?,
-        _ => return None,
-    };
-    digits(whole)?.checked_mul(100)?.checked_add(fraction)
+/// Parses a plain decimal into units of its last allowed place, so `1.5` with
+/// two places is 150.
+pub(crate) fn decimal(s: &str, places: u32) -> Option<u64> {
+    let (whole, fraction) = s.split_once('.').unwrap_or((s, "0"));
+    let missing = places.checked_sub(u32::try_from(fraction.len()).ok()?)?;
+    let fraction = digits(fraction)?.checked_mul(10_u64.checked_pow(missing)?)?;
+    digits(whole)?
+        .checked_mul(10_u64.checked_pow(places)?)?
+        .checked_add(fraction)
 }
 
 /// Money in the smallest unit of its currency. Negative on credit notes.
@@ -88,7 +85,7 @@ impl FromStr for Cents {
             Some(rest) => (true, rest),
             None => (false, s),
         };
-        hundredths(magnitude)
+        decimal(magnitude, 2)
             .map(i128::from)
             .and_then(|v| if negative { v.checked_neg() } else { Some(v) })
             .and_then(|v| i64::try_from(v).ok())
@@ -120,6 +117,9 @@ impl TaxPercent {
     /// The largest rate a Decimal(5,2) can hold: 999.99%.
     pub const MAX_HUNDREDTHS: u32 = 99_999;
 
+    /// No tax. Not the same as exempt, which has no rate.
+    pub const ZERO: Self = Self(0);
+
     /// Builds a rate from hundredths of a percent: 1450 is 14.5%.
     pub const fn from_hundredths(hundredths: u32) -> Result<Self, InvalidValue> {
         if hundredths > Self::MAX_HUNDREDTHS {
@@ -139,7 +139,7 @@ impl FromStr for TaxPercent {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let error = invalid("tax percent", "0.00 to 999.99, at most two decimal places");
-        let value = hundredths(s).and_then(|v| u32::try_from(v).ok());
+        let value = decimal(s, 2).and_then(|v| u32::try_from(v).ok());
         value
             .and_then(|v| Self::from_hundredths(v).ok())
             .ok_or(error)
@@ -304,6 +304,101 @@ impl FromStr for TaxCode {
     }
 }
 
+macro_rules! text {
+    ($(#[$doc:meta])* $name:ident, $what:literal, $max:literal, $expected:literal) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(String);
+
+        impl $name {
+            /// The text as it was given.
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = InvalidValue;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                // Counted in UTF-16 units, which is never fewer than characters.
+                if s.trim().is_empty() || s.encode_utf16().count() > $max {
+                    return Err(invalid($what, $expected));
+                }
+                Ok(Self(s.to_owned()))
+            }
+        }
+    };
+}
+
+text!(
+    /// The invoice number from the accounting system. It must never repeat for
+    /// the taxpayer (RCPT013), which only the caller can make sure of.
+    InvoiceNo,
+    "invoice number",
+    50,
+    "1 to 50 characters"
+);
+text!(
+    /// What was sold on one line.
+    LineName,
+    "line name",
+    200,
+    "1 to 200 characters"
+);
+text!(
+    /// The buyer's registered name.
+    BuyerName,
+    "buyer name",
+    250,
+    "1 to 250 characters"
+);
+
+macro_rules! digit_text {
+    ($(#[$doc:meta])* $name:ident, $what:literal, $lengths:pat, $expected:literal) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(String);
+
+        impl $name {
+            /// The digits as they were given.
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = InvalidValue;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                if matches!(s.len(), $lengths) && s.bytes().all(|b| b.is_ascii_digit()) {
+                    Ok(Self(s.to_owned()))
+                } else {
+                    Err(invalid($what, $expected))
+                }
+            }
+        }
+    };
+}
+
+digit_text!(
+    /// A product or service code from the national Harmonized System list.
+    HsCode,
+    "HS code",
+    4 | 8,
+    "4 or 8 digits"
+);
+digit_text!(
+    /// A buyer's taxpayer number.
+    ///
+    /// The spec says only that it has up to ten characters. The maintainer's
+    /// earlier client requires ten digits.
+    BuyerTin,
+    "buyer TIN",
+    10,
+    "10 digits"
+);
+
 /// The kind of receipt (§5.4.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReceiptType {
@@ -412,6 +507,15 @@ impl LocalDateTime {
     pub(crate) fn next_second(self) -> Option<Self> {
         self.0
             .checked_add_signed(TimeDelta::seconds(1))
+            .filter(|at| four_digit_year(at.date()))
+            .map(Self)
+    }
+
+    /// The same time this many months earlier, or `None` before the year 1. A
+    /// day the earlier month does not have becomes that month's last.
+    pub(crate) fn months_earlier(self, months: u32) -> Option<Self> {
+        self.0
+            .checked_sub_months(Months::new(months))
             .filter(|at| four_digit_year(at.date()))
             .map(Self)
     }
