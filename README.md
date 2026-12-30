@@ -4,7 +4,7 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 
 *Tela* means "to pay tax" in Tonga.
 
-> **Not ready for use.** Only the signing rules are built, and they have not been run against FDMS yet. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
+> **Not ready for use.** Only the signing rules are built, and this code has not been run against FDMS yet. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
 
 ## What works today
 
@@ -12,7 +12,8 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 
 - receipt signing strings, hashes and the chain between receipts
 - fiscal counters, derived from receipts
-- fiscal day signing strings and hashes (**provisional**: ZIMRA's own samples contradict the written rules)
+- fiscal day signing strings and hashes (**provisional** for a day with both several currencies and several taxes)
+- receipt dates that are always later than the last, as FDMS requires
 - ECDSA P-256 and RSA 2048 signatures, each checked before use
 - QR code text and the printed verification code
 

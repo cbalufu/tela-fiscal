@@ -7,7 +7,7 @@ use core::fmt;
 use core::str::FromStr;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{Datelike, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
 use sha2::{Digest, Sha256};
 
 /// A value that cannot be used in signed data, and what was expected.
@@ -406,6 +406,19 @@ impl LocalDateTime {
     /// The calendar date.
     pub const fn date(self) -> LocalDate {
         LocalDate(self.0.date())
+    }
+
+    /// One second later, or `None` past the year 9999.
+    pub(crate) fn next_second(self) -> Option<Self> {
+        self.0
+            .checked_add_signed(TimeDelta::seconds(1))
+            .filter(|at| four_digit_year(at.date()))
+            .map(Self)
+    }
+
+    /// Whole seconds from `earlier` to this time.
+    pub(crate) fn seconds_since(self, earlier: Self) -> i64 {
+        self.0.signed_duration_since(earlier.0).num_seconds()
     }
 }
 
