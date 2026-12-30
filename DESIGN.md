@@ -67,6 +67,7 @@ The command is `tela`. The same program is also installed as `tela-fiscal`; use 
 | Storage, SQLite | `rusqlite` |
 | Storage, Postgres | `tokio-postgres` |
 | Storage, SQL Server | **OPEN:** `tiberius` or `mssql-tds`, see section 8.5 |
+| Storage, MySQL | `mysql_async` |
 | Decimals | `rust_decimal` |
 | Hashing and P-256 | `sha2`, `md-5`, `p256` |
 | CSR and certificates | `x509-cert` or `rcgen` |
@@ -260,27 +261,36 @@ The engine reaches storage through one internal interface. Tela supports a fixed
 | SQLite | One till, server or phone. Needs nothing installed and works offline | Default, built first |
 | Postgres | A hosted Tela, or a business that already runs it | Second |
 | Microsoft SQL Server | A business that already runs it | Third |
-| MySQL or MariaDB | | **OPEN:** undecided. MySQL commits each table change as it is made, so a failed migration can't simply be rolled back |
+| MySQL | A business that already runs it | Fourth |
+
+MariaDB is close to MySQL but not the same. **OPEN:** support it only if it passes the same tests.
 
 A till that has to work offline should use SQLite. With a server database, losing the connection to it stops signing.
 
 Every database has to keep these rules. One shared set of tests checks them and runs against each supported database:
 
 - **Save before sending.** Everything in step 4 of section 8.1 is saved in one transaction, or none of it is. Once saved, it survives a crash or power cut, so settings that confirm a save before it is on disk are not allowed.
-- **No repeats.** The database itself refuses a second receipt with the same global number, or the same idempotency key, for one device. Keys are compared byte by byte, because SQL Server usually ignores upper and lower case.
+- **No repeats.** The database itself refuses a second receipt with the same global number, or the same idempotency key, for one device. Keys are compared byte by byte, because SQL Server and MySQL usually ignore upper and lower case.
 - **Saved receipts don't change.** Only their state and FDMS's response are updated.
 - **If the database can't be reached, stop signing.** Never fall back to memory or a second store.
+
+**Hand-written SQL, no ORM.** Tela keeps its dependencies few:
+
+- Each database has its own SQL, written by hand, and one driver crate. There is no ORM, query builder or migration library.
+- Values always go in as bound parameters, never joined into the SQL text.
+- Each driver is a Cargo feature, and only `sqlite` is on by default. A till built with SQLite contains no code for the others.
 
 **Tela's tables:** `tela_info`, `devices`, `fiscal_days`, `receipts`, `counters`, `queue`, `idempotency_keys`, `config_history`, `events`. Keep the exact request and response for each receipt.
 
 - SQLite uses a file of its own, in WAL mode with full sync.
-- On Postgres and SQL Server, the tables sit in a schema named `tela`. They can share a database with the app, but Tela never reads or changes anything outside its schema, and its login needs no rights there. Apps use the API and never write to Tela's tables.
+- On Postgres and SQL Server, the tables sit in a schema named `tela`, and can share a database with the app. MySQL has no separate schemas, so they get a database named `tela` on the same server. Tela never reads or changes anything outside it, and its login needs no rights there. Apps use the API and never write to Tela's tables.
+- On MySQL, every table uses InnoDB, and Tela turns on strict mode for its own connections, so a value that doesn't fit is refused instead of cut short. At startup it checks that the server writes each commit to disk (`innodb_flush_log_at_trx_commit=1`), and refuses to run if not.
 - Connections to another machine are encrypted, and the server's certificate is checked. Never log the database password.
 
 **SQL Server crate.** Choose when that work starts. As of December 2026:
 
-- `tiberius` 0.13 (September 2026) is widely used, works with `rustls` and is tested on SQL Server 2017 to 2022. It was its first release in two years.
-- `mssql-tds` 0.5 (November 2026) comes from Microsoft. It is new and changing quickly, and needs OpenSSL on Linux.
+- `tiberius` 0.13 (September 2026) is widely used, works with `rustls` and is tested on SQL Server 2017 to 2022. It was its first release in two years. It brings in about 115 crates.
+- `mssql-tds` 0.5 (November 2026) comes from Microsoft. It is new and changing quickly, and needs OpenSSL on Linux. It brings in about 140 crates.
 - `tiberius` needs TCP, which SQL Server Express leaves off by default. The setup guide has to cover this.
 
 ### 8.6 Device lock
@@ -304,10 +314,16 @@ Tela creates and updates its own tables. Nobody has to write migrations for them
 - Migrations are numbered, ship inside Tela and only go forward. Each supported database has its own set, with the same numbers. A released migration is never edited.
 - `tela_info` records which migrations have run, with a checksum of each. Tela refuses to start if one has changed.
 - Tela **refuses to run on a schema newer than it knows**, so an old version can't damage newer data.
-- A migration runs in one transaction. It recomputes the chain before committing, and rolls back if the chain or any saved receipt has changed.
+- A migration runs in one transaction, except on MySQL. It recomputes the chain before committing, and rolls back if the chain or any saved receipt has changed.
 - It runs only when no engine holds a device lock, and raises every lock number, so an engine from before the migration can't save afterwards.
 
-| | SQLite | Postgres and SQL Server |
+**On MySQL**, each table change is committed as it is made, so a migration can't be rolled back as a whole. Instead:
+
+- It is a list of small steps. Each is recorded when done and is safe to run twice.
+- If it stops partway, Tela refuses to start until `tela migrate` has finished the remaining steps.
+- The chain check runs at the end. If it fails, Tela stays stopped and the operator restores the backup.
+
+| | SQLite | Postgres, SQL Server and MySQL |
 |---|---|---|
 | When it runs | When Tela starts | Only when someone runs `tela migrate`. Until then, Tela refuses to start |
 | Backup | Tela copies the database first | The operator makes it. `tela migrate` asks them to confirm |
@@ -419,7 +435,7 @@ Property that must always hold: **after any crash, timeout or retry, there are n
 7. **Offline mode**, Windows TPM, iOS.
 8. **`v1.0`** after real use by outside testers.
 
-Postgres, then SQL Server, come after `v0.1` and don't hold up the other milestones.
+Postgres, SQL Server and MySQL come after `v0.1`, in that order, and don't hold up the other milestones.
 
 ZIMRA still has to approve sample documents before a taxpayer goes live. Using Tela is not approval.
 
