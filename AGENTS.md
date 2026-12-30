@@ -6,6 +6,7 @@ Read [DESIGN.md](DESIGN.md) first. Section 2 lists the rules that must never bre
 - **Do not add or change a vector without a source** that someone else can check.
 - **Do not guess about FDMS.** If the spec doesn't say, add an open question to DESIGN.md with the evidence you have.
 - **Use only the sources in section 14 of DESIGN.md.** No code, keys, documents or data from an employer or client.
+- **Findings from the maintainer's earlier work** go in without device numbers, serials, taxpayer details, receipts or keys.
 - `core` stays free of network, disk, clock, `unsafe` and floating point.
 - Check values when they are built, and give each its own type. See `crates/core/src/types.rs`.
 - Never put private keys, activation keys, API tokens or buyer details in code, logs, errors or tests.

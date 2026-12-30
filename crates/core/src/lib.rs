@@ -7,6 +7,7 @@
 //!
 //! Not affiliated with or endorsed by ZIMRA.
 
+pub mod clock;
 pub mod counters;
 pub mod day;
 pub mod qr;
@@ -14,6 +15,7 @@ pub mod receipt;
 pub mod signature;
 pub mod types;
 
+pub use clock::{ClockBehind, MAX_SECONDS_AHEAD, receipt_date};
 pub use counters::{CounterError, CounterKey, DayCounters, TaxCounter};
 pub use day::FiscalDay;
 pub use qr::{VerificationCode, receipt_qr_url};

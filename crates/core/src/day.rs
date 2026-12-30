@@ -8,9 +8,9 @@ use crate::types::{DeviceId, FiscalDayNo, FiscalHash, LocalDate};
 
 /// A fiscal day ready to be closed.
 ///
-/// **Provisional.** This follows the written rules, but no published sample
-/// matches them and none has been accepted by FDMS yet. See open questions 2
-/// to 4 in DESIGN.md before relying on it.
+/// **Provisional for a day with both several currencies and several taxes.**
+/// FDMS has accepted this format for simpler days, but whether currency or tax
+/// ID sorts first is not settled. See open question 2 in DESIGN.md.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FiscalDay {
     /// The signing device.

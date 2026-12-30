@@ -133,6 +133,42 @@ fn percentages_always_have_two_decimals() -> Result {
     Ok(())
 }
 
+// --- Dates --------------------------------------------------------------
+
+#[test]
+fn each_receipt_is_dated_after_the_last() -> Result {
+    let last: LocalDateTime = "2026-12-31T23:59:59".parse()?;
+    let cases = [
+        // The clock has moved on, so it is used as it is.
+        ("2027-01-01T00:00:00", "2027-01-01T00:00:00"),
+        ("2027-01-01T08:30:00", "2027-01-01T08:30:00"),
+        // The same second, and as far back as is still allowed.
+        ("2026-12-31T23:59:59", "2027-01-01T00:00:00"),
+        ("2026-12-31T23:59:00", "2027-01-01T00:00:00"),
+    ];
+    for (now, expected) in cases {
+        assert_eq!(
+            receipt_date(now.parse()?, Some(last)),
+            Ok(expected.parse()?),
+            "{now}"
+        );
+    }
+
+    let now = "2026-12-31T23:58:59".parse()?;
+    assert_eq!(
+        receipt_date(now, Some(last)),
+        Err(ClockBehind {
+            now,
+            previous: last
+        })
+    );
+    assert_eq!(receipt_date(now, None), Ok(now));
+
+    let end_of_time = "9999-12-31T23:59:59".parse()?;
+    assert!(receipt_date(end_of_time, Some(end_of_time)).is_err());
+    Ok(())
+}
+
 // --- Receipts -----------------------------------------------------------
 
 #[test]

@@ -4,7 +4,7 @@
 
 *Tela* means "to pay tax" in Tonga.
 
-- **Status:** `core` is built (milestone 1). It has not been run against FDMS.
+- **Status:** `core` is built (milestone 1). This code has not been run against FDMS.
 - **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
 - **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
 
@@ -106,7 +106,7 @@ Join `deviceID`, `fiscalDayNo`, the date the day was **opened** (`YYYY-MM-DD`) a
 
 Each counter line is the counter type, currency, tax percentage **or** money type, and value in cents. Leave out counters that are zero. The written sort order is type, then currency alphabetically, then taxID or money type.
 
-**OPEN:** ZIMRA's own sample doesn't follow that order, and contains a stray `L`. See section 6.
+**OPEN:** ZIMRA's own sample puts currency last. The written order has worked for days with one currency or one tax, which can't tell the two apart. The sample's stray `L` is a typo. See section 13.
 
 ### 5.3 Signature
 
@@ -128,7 +128,7 @@ Each counter line is the counter type, currency, tax percentage **or** money typ
 
 The printed verification code is the same 16 characters in groups of four, such as `4C8B-E276-6333-0417`.
 
-**OPEN:** the spec describes the MD5 input as the hexadecimal signature. Read this as the raw signature bytes, not the hex text. A published test-mode receipt matches the raw bytes and not the hex text. Still to confirm by scanning a receipt of our own.
+The spec describes the MD5 input as the hexadecimal signature. Read this as the raw signature bytes, not the hex text. A published test-mode receipt matches the raw bytes and not the hex text. Receipts from the earlier client, made this way, showed as valid on ZIMRA's site.
 
 ## 6. Test vectors
 
@@ -161,7 +161,7 @@ A vector may only be added or changed with evidence of where it came from.
 - Test: `https://fdmsapitest.zimra.co.zw` (Swagger at `/swagger/index.html`)
 - Production: `https://fdmsapi.zimra.co.zw`
 - `verifyTaxpayerInformation`, `registerDevice` and `getServerCertificate` need no client certificate. Treat the rest as needing mutual TLS with the device certificate.
-- Every request carries the device model name and version headers. **OPEN:** confirm the paths, HTTP methods and exact header names in Swagger. The spec text and an existing open-source client disagree on the version header.
+- Every request carries the device model name and version headers. The headers are `DeviceModelName` and `DeviceModelVersion`. §4 of the spec calls the second one `DeviceModelVersionNo`, which is wrong. Paths look like `POST /Device/v1/{deviceID}/SubmitReceipt` and `POST /Public/v1/{deviceID}/RegisterDevice`.
 - Calls time out after 30 seconds (§7.4).
 
 ### 7.2 Two operating modes
@@ -184,6 +184,7 @@ Version 1 supports online mode, including outages. Offline mode comes later.
 - `receiptCounter` restarts at 1 each fiscal day.
 - `receiptGlobalNo` keeps going for the life of the device. It may only restart at 1 on the first receipt of a day.
 - Receipts are sent one at a time, in order.
+- Each receipt must be dated later than the device's last one, even across fiscal days (RCPT030, Red). Dates hold only whole seconds, so a device can issue one receipt a second.
 
 ### 7.4 Retrying is safe
 
@@ -246,7 +247,7 @@ Validation failures never get a state, because they never get a number.
 
 ### 8.4 Clock
 
-Block signing if the time is earlier than the previous receipt. Compare with server time whenever there is a response, and warn on large differences.
+If the clock has not passed the last receipt's date, date the new one a second after it. Block signing if that would put it more than 60 seconds ahead of the clock. `core` does this in `receipt_date`. Compare with server time whenever there is a response, and warn on large differences.
 
 ### 8.5 Storage
 
@@ -281,7 +282,7 @@ pub trait Signer: Send + Sync {
 - Mutual TLS uses the same key, so the TLS layer must call the `Signer` too. `rustls` allows this.
 - The CSR is PKCS#10 in PEM. Its common name is `ZIMRA-<serial number>-<10-digit device ID>` (§4.2).
 - Start renewing a month before expiry with `issueCertificate`. An expired certificate stops submission.
-- **OPEN:** what to do when a key is lost with its hardware. The spec sections reviewed don't cover it, and `issueCertificate` itself seems to need the current certificate.
+- **OPEN:** what to do when a key is lost with its hardware. "Reset Device Activation" in ZIMRA's portal should let the device register again with a new key. Not tested.
 
 ## 10. Local API
 
@@ -375,19 +376,22 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 
 ### Evidence so far
 
-None of this replaces our own test-environment results. "zimra-fdms" is an MIT-licensed [TypeScript client](https://github.com/munashe-chivandire/zimra-fdms) whose README says it was checked against ZIMRA's test environment. We have not verified that claim.
+None of this replaces running Tela itself against the test environment. "The earlier client" is the maintainer's own closed-source FDMS client, which has registered devices, sent receipts and closed days there. "zimra-fdms" is an MIT-licensed [TypeScript client](https://github.com/munashe-chivandire/zimra-fdms) whose README says it was checked against ZIMRA's test environment. We have not verified that claim.
 
-| # | Evidence | What `core` does |
-|---|---|---|
-| 1 | zimra-fdms reports that FDMS rejects raw signatures with RCPT020 and accepts DER | Sends DER |
-| 2 | The sample in §13.3.1 follows type, then taxID or money type, then currency. zimra-fdms uses the written order and reports successful closes, but doesn't say whether any had two currencies | Follows the written order |
-| 3 | The `L` appears only in `USDLCASH`, in both day samples. zimra-fdms adds none | Adds no `L` |
-| 4 | §5.4.5 numbers the money types. The sample in §13.3.1 has cash before card, which is that order; the one in §13.3.2 has card first. zimra-fdms uses the numbers | Sorts by number |
-| 5 | A copy of ZIMRA's Swagger file in zimra-fdms has paths such as `POST /Device/v1/{deviceID}/SubmitReceipt` and `POST /Public/v1/{deviceID}/RegisterDevice`, with headers `DeviceModelName` and `DeviceModelVersion`. §4 of the spec calls the second one `DeviceModelVersionNo` | Not needed yet |
-| 6 | The published test-mode receipt matches raw bytes only | Uses raw bytes |
+| # | Status | Evidence | What `core` does |
+|---|---|---|---|
+| 1 | Open | The earlier client has only used RSA keys there. zimra-fdms reports that FDMS rejects raw signatures with RCPT020 and accepts DER | Sends DER. RSA avoids the question |
+| 2 | Open | The earlier client uses the written order, and a day with two currencies closed automatically. That day had one tax, so both orders give the same text. The sample in §13.3.1 follows type, then taxID or money type, then currency. zimra-fdms uses the written order and reports successful closes, but doesn't say whether any had two currencies | Follows the written order |
+| 3 | **Settled: a typo** | The earlier client adds no `L`, and its days closed automatically | Adds no `L` |
+| 4 | **Settled for cash and card** | The earlier client closed a day with cash before card. §5.4.5 numbers the money types. The sample in §13.3.1 has cash before card, which is that order; the one in §13.3.2 has card first. zimra-fdms uses the numbers | Sorts by number |
+| 5 | **Settled** for the calls version 1 needs | The earlier client uses the paths and headers in section 7.1. A copy of ZIMRA's Swagger file in zimra-fdms agrees | Not needed yet |
+| 6 | **Settled: yes** | The published test-mode receipt matches raw bytes only. The earlier client's receipts showed as valid on ZIMRA's site | Uses raw bytes |
+| 7 | Likely answer | "Reset Device Activation" in ZIMRA's portal, then register again. Written down for the earlier client, with no record of a test | Not needed yet |
+| 8 | Partly settled | A Red receipt is stored and can't be withdrawn. The day has to be closed in ZIMRA's portal, and a credit note reverses the receipt | Not needed yet |
+| 9 | Open | The earlier client rounds halves away from zero, once per tax, and FDMS accepted its receipts. The difference FDMS tolerates was not measured | Doesn't calculate tax yet |
 
-Settle 1 to 4 first. A wrong answer to any of them means rejected receipts or days that won't close.
+Settle 1 and 2 first. A wrong answer to either means rejected receipts or days that won't close.
 
 ## 14. Where knowledge may come from
 
-Only ZIMRA's public documents, the project's own test-environment results, and openly licensed code used within its licence. No code, keys, documents or data from any employer or client.
+Only ZIMRA's public documents, the project's own test-environment results, what the maintainer learned from FDMS software they own, and openly licensed code used within its licence. No code, keys, documents or data from any employer or client.
