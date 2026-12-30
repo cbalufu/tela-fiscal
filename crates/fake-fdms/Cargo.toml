@@ -1,6 +1,6 @@
 [package]
 name = "fake-fdms"
-version = "0.0.0"
+version.workspace = true
 description = "A stand-in for ZIMRA's FDMS, for Tela's tests. Not a certified or complete copy."
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "tela-fiscal-engine"
-version = "0.0.0"
+version.workspace = true
 description = "Saves, numbers and signs fiscal receipts for Zimbabwe's FDMS, so that none is lost, repeated or changed."
 edition.workspace = true
 rust-version.workspace = true

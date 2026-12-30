@@ -1,0 +1,95 @@
+name: Release
+
+# Makes the downloads. A version tag also puts them in a draft release, which
+# nobody else sees until the maintainer publishes it. See docs/releasing.md.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nothing to install first: no C library of a certain age on Linux, and no
+  # Visual C++ runtime on Windows.
+  RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y musl-tools
+      # CI tests another kind of build. This is the one people get.
+      - run: cargo +stable test --release --locked --target ${{ matrix.target }} -p tela-fiscal-core -p tela-fiscal-engine -p tela-fiscal
+      - run: cargo +stable build --release --locked --target ${{ matrix.target }} -p tela-fiscal
+      - name: Make the download
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: python packaging/package.py ${{ matrix.target }} dist
+      - name: Try the download
+        run: python packaging/try.py dist/tela-*.*z*
+      - uses: actions/upload-artifact@v7
+        with:
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          archive: false
+          retention-days: 3
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check that everything is ready
+        run: |
+          if grep -n 'FILL IN' packaging/release-notes.md; then
+            echo "::error::The release notes aren't finished. See docs/releasing.md."
+            exit 1
+          fi
+          # Fails if the tag isn't the version that was built.
+          ls "dist/tela-${TAG#v}-test-only-linux-x86_64.tar.gz" \
+             "dist/tela-${TAG#v}-test-only-windows-x86_64.zip"
+          cd dist && sha256sum tela-* > SHA256SUMS && cat SHA256SUMS
+      - run: |
+          gh release create "$TAG" --verify-tag --draft --prerelease \
+            --title "Tela $TAG, for ZIMRA's test system only" \
+            --notes-file packaging/release-notes.md dist/*

@@ -6,6 +6,8 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 
 > **Not ready for use.** Tela has not been run against the real FDMS yet, only against a fake one. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
 
+**[Getting started](docs/getting-started.md)** goes from the download to a first test receipt. The first downloads come with `v0.1`, once Tela has passed a whole test day on ZIMRA's test system. Until then, build it as below.
+
 ## What works today
 
 `crates/core` is a Rust library with no network, disk or clock. It covers:

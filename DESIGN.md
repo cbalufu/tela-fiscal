@@ -528,7 +528,7 @@ Property that must always hold: **after any crash, timeout or retry, there are n
 2. **Android check.** Sign one receipt on a phone in airplane mode; the hash matches desktop. This proves the mobile route early. The app for it is in `crates/ffi/android-check`.
 3. **Test environment.** Register, open, submit an invoice and a credit note, close cleanly. Settles most OPEN items and gives new vectors.
 4. **Service.** API, SQLite storage, queue, recovery, fake FDMS, crash tests.
-5. **`v0.1` public release.** Test environment only, clearly labelled.
+5. **`v0.1` public release.** Test environment only, clearly labelled. [`docs/releasing.md`](docs/releasing.md) says what has to be true first.
 6. **Android**, with Keystore.
 7. **Offline mode**, Windows TPM, iOS.
 8. **`v1.0`** after real use by outside testers.
