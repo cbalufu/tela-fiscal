@@ -4,7 +4,7 @@
 
 *Tela* means "to pay tax" in Tonga.
 
-- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, but doesn't send them yet. None of this has been run against FDMS.
+- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, sends them in order and closes days, tested against a fake FDMS. The real connection, with its certificate, is not built. None of this has been run against FDMS.
 - **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
 - **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
 
@@ -268,12 +268,26 @@ A credit or debit note names its original by device, day and global number. FDMS
 
 Validation failures never get a state, because they never get a number.
 
+- A receipt is marked `sending` before the call, and stays so until FDMS gives a final answer. An outage, a timeout or a refusal that isn't about the receipt doesn't change it, because FDMS may have it.
+- `needs_attention` means that FDMS refused the receipt itself: status 400, or `RCPT02`. Nothing after it is sent, because receipts can't be skipped (§9). Someone has to look at it, and can have the same bytes sent again.
+- **A lost answer to `openDay`** needs care. FDMS doesn't recognise a repeat, and answers `FISC01`. The engine then asks `getStatus` whether the day that is open is this one.
+
+#### Closing a day
+
+1. Everything in the queue has to be sent first.
+2. Ask `getStatus`. Without an answer nothing changes, so trying to close during an outage doesn't stop sales.
+3. Check the day's receipts and totals, sign the close and save it. From here the day takes no receipts.
+4. Send it, then ask `getStatus` until FDMS has decided. After a crash or a lost answer, `getStatus` says whether the saved request has to be sent again.
+5. If FDMS refuses or fails the close, the day takes receipts again (§4.7), and the next attempt is counted and signed afresh.
+
+A day that was closed by hand in ZIMRA's portal is marked closed here too, as long as nothing was left in the queue.
+
 ### 8.3 Starting up
 
 1. Take the device lock.
 2. Check the schema version (section 8.7), then the database, and recompute the chain for the current day.
-3. If online, compare the last global number and day number with `getStatus`.
-4. **FDMS is ahead of the local database:** a backup was probably restored. Block signing and explain how to recover.
+3. Before the first message is sent, compare the last global number and day number with `getStatus`. FDMS's numbers are compared with the last ones **sent**, not the last ones issued: a restored backup may already have used the missing numbers again. After a day closed by hand, FDMS can report a lower number than it has, so a lower one proves nothing.
+4. **FDMS is ahead of the local database:** a backup was probably restored. Block signing and explain how to recover. The block is saved, so it outlasts a restart without a connection. It goes when the numbers agree.
 5. **The local database is ahead:** normal after an outage. Resume the queue.
 
 ### 8.4 Clock
@@ -486,6 +500,9 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 | 10 | Licence | **Decided, 30 December 2026:** Apache-2.0. Closed-source POS apps can embed Tela, and it includes a patent grant |
 | 11 | Can a note credit a receipt whose tax rate has since ended? RCPT036 wants the original's rate, but RCPT025 wants a rate valid on the note's own date | Test environment or ZIMRA |
 | 12 | Must a buyer's TIN have exactly ten digits? The spec allows up to ten characters | Test environment |
+| 13 | When a receipt is sent again, does the answer repeat its validation errors? If not, a Red receipt whose first answer was lost looks accepted, and shows up only when the day won't close | Test environment |
+| 14 | What `receiptCounter` closes a day without receipts? The engine sends 0, following §9, which resets it to 0 | Test environment |
+| 15 | What can be done about receipts left in the queue when their day was closed by hand? FDMS refuses them with `RCPT01` | ZIMRA |
 
 ### Evidence so far
 

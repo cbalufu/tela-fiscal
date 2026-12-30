@@ -10,6 +10,7 @@ Read [DESIGN.md](DESIGN.md) first. Section 2 lists the rules that must never bre
 - `core` stays free of network, disk, clock, `unsafe` and floating point.
 - Check values when they are built, and give each its own type. See `crates/core/src/types.rs`.
 - **Keep dependencies few.** Say in the pull request why a new one is needed. SQL is written by hand: no ORM, query builder or migration library, and values always go in as bound parameters.
+- **`crates/fake-fdms` follows the spec, not the engine.** If a test fails, find out what the spec says before changing either. Say so where the spec is silent.
 - **What a database must do** is in `crates/engine/src/storage/mod.rs`. Numbering and signing rules stay in `device.rs`, never in one database's code.
 - A field added to `Content` in `receipt.rs` must be left out when it is empty, or a retry from before an upgrade looks like a different receipt.
 - Never put private keys, activation keys, API tokens or buyer details in code, logs, errors or tests.

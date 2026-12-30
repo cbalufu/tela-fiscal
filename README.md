@@ -4,7 +4,7 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 
 *Tela* means "to pay tax" in Tonga.
 
-> **Not ready for use.** Tela can't send anything to FDMS yet, and this code has not been run against it. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
+> **Not ready for use.** Tela has no connection to the real FDMS yet, and this code has only been run against a fake one. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
 
 ## What works today
 
@@ -18,7 +18,7 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 - ECDSA P-256 and RSA 2048 signatures, each checked before use
 - QR code text and the printed verification code
 
-`crates/engine` saves receipts in a SQLite file:
+`crates/engine` keeps receipts in a SQLite file, and sends them:
 
 - each receipt is checked, numbered, signed and saved in one step, or not at all
 - repeating a request with the same key returns the same receipt
@@ -26,7 +26,11 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 - only one engine can use a device at a time
 - the tables are created and updated by Tela
 
-Receipts wait in a queue. Sending them comes next.
+- receipts are sent one at a time in order, and sent again unchanged after a failure
+- days are opened, closed and closed again if FDMS finds a fault
+- signing stops if FDMS has receipts that the database doesn't, as after restoring an old backup
+
+The app has to supply the connection to FDMS for now. `crates/fake-fdms` stands in for it in tests.
 
 [DESIGN.md](DESIGN.md) has the full plan and the open questions. [`vectors/`](vectors/README.md) has test data that any language can use, including which of ZIMRA's published samples are wrong and why.
 

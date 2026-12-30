@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use fake_fdms::FakeFdms;
 use getrandom::SysRng;
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 use p256::ecdsa::{Signature, SigningKey};
@@ -108,6 +109,59 @@ impl Signer for TestSigner {
 
 pub(super) fn signer() -> Arc<dyn Signer> {
     Arc::new(TestSigner { fail: false })
+}
+
+/// The fake FDMS, called directly.
+pub(super) struct Direct(pub(super) Arc<FakeFdms>);
+
+impl Direct {
+    /// One that checks signatures against this run's key.
+    pub(super) fn new() -> Result<Self> {
+        let key = signer().public_key_der()?;
+        Ok(Self(Arc::new(FakeFdms::new(device_id()?, Some(key)))))
+    }
+}
+
+impl Fdms for Direct {
+    fn call(&self, request: &FdmsRequest<'_>) -> std::result::Result<FdmsAnswer, String> {
+        self.0
+            .handle(&request.path(), request.body)
+            .map(|(status, body)| FdmsAnswer { status, body })
+            .ok_or_else(|| "timed out".to_owned())
+    }
+}
+
+/// Sends until nothing is left, trying again after each failure.
+pub(super) fn send_all(device: &Device, fdms: &dyn Fdms) -> Result {
+    let mut failures = 0;
+    loop {
+        match device.send_next(fdms) {
+            Ok(Sent::Nothing) => return Ok(()),
+            Ok(_) => {}
+            Err(_) if failures < 5 => failures += 1,
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// Closes the day, asking again until FDMS has decided.
+pub(super) fn close(device: &Device, fdms: &dyn Fdms) -> Result<Closing> {
+    let mut failures = 0;
+    for _ in 0..20 {
+        match device.close_day(fdms) {
+            Ok(Closing::InProgress) => {}
+            Ok(done) => return Ok(done),
+            Err(
+                EngineError::NoAnswer(_)
+                | EngineError::UnreadableAnswer(_)
+                | EngineError::FdmsRefused { .. },
+            ) if failures < 5 => {
+                failures += 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err("the day never closed".into())
 }
 
 pub(super) fn device_id() -> Result<DeviceId> {

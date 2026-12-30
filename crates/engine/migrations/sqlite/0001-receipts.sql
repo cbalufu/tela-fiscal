@@ -6,7 +6,9 @@ CREATE TABLE devices (
     last_day_no    INTEGER NOT NULL CHECK (last_day_no >= 0),
     last_global_no INTEGER NOT NULL CHECK (last_global_no >= 0),
     -- Goes up each time an engine takes the device. Only the latest can save.
-    lock_no        INTEGER NOT NULL DEFAULT 0
+    lock_no        INTEGER NOT NULL DEFAULT 0,
+    -- Why nothing may be signed, if FDMS has records that are missing here.
+    blocked        TEXT
 ) STRICT;
 
 CREATE TABLE config_history (
@@ -26,6 +28,12 @@ CREATE TABLE fiscal_days (
         CHECK (state IN ('opened', 'close_initiated', 'close_failed', 'closed')),
     -- The openDay request, exactly as it will be sent.
     open_request TEXT NOT NULL,
+    -- Whether it has been sent at all, even with no answer.
+    open_sent    INTEGER NOT NULL DEFAULT 0 CHECK (open_sent IN (0, 1)),
+    -- The latest closeDay request, exactly as it is sent.
+    close_request TEXT,
+    -- FDMS's last word on closing the day.
+    close_response TEXT,
     PRIMARY KEY (device_id, day_no),
     FOREIGN KEY (device_id, config_id) REFERENCES config_history (device_id, config_id)
 ) STRICT;
@@ -48,6 +56,8 @@ CREATE TABLE receipts (
     request            TEXT NOT NULL,
     state              TEXT NOT NULL CHECK (state IN
         ('queued', 'sending', 'accepted', 'accepted_with_errors', 'needs_attention')),
+    -- FDMS's answer, exactly as it came.
+    response           TEXT,
     PRIMARY KEY (device_id, global_no),
     UNIQUE (device_id, day_no, receipt_counter),
     UNIQUE (device_id, invoice_no),
@@ -70,14 +80,16 @@ BEGIN
     SELECT RAISE(ABORT, 'the receipt is out of order');
 END;
 
+-- After a failed close, FDMS takes receipts again (§4.7).
 CREATE TRIGGER receipts_go_in_an_open_day BEFORE INSERT ON receipts
-WHEN (SELECT state FROM fiscal_days
-        WHERE device_id = NEW.device_id AND day_no = NEW.day_no) IS NOT 'opened'
+WHEN NOT EXISTS (SELECT 1 FROM fiscal_days
+        WHERE device_id = NEW.device_id AND day_no = NEW.day_no
+            AND state IN ('opened', 'close_failed'))
 BEGIN
     SELECT RAISE(ABORT, 'the fiscal day is not open');
 END;
 
--- Only the state of a saved receipt may change.
+-- Only the state and the answer of a saved receipt may change.
 CREATE TRIGGER receipts_do_not_change BEFORE UPDATE OF
     device_id, global_no, day_no, receipt_counter, invoice_no, original_global_no,
     total_cents, hash, qr_url, request

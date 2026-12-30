@@ -265,6 +265,27 @@ pub struct SavedReceipt {
     pub qr_url: String,
     /// The code to print under it.
     pub verification_code: VerificationCode,
+    /// What FDMS said about it, once it has the receipt.
+    pub fdms: Option<Acknowledgement>,
+}
+
+/// FDMS's answer to a receipt it has stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Acknowledgement {
+    /// FDMS's own ID for the receipt.
+    pub receipt_id: i64,
+    /// What it found wrong. The receipt is stored all the same.
+    pub problems: Vec<FdmsProblem>,
+}
+
+/// One rule that FDMS says a receipt breaks (§8.2.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FdmsProblem {
+    /// Such as `RCPT020`.
+    pub rule: String,
+    /// `Red`, `Grey` or `Yellow`, as FDMS wrote it. All but yellow keep the day
+    /// from closing.
+    pub color: String,
 }
 
 /// A fiscal day that is safely saved.

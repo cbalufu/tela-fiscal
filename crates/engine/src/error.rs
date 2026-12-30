@@ -70,6 +70,39 @@ pub enum EngineError {
     /// A receipt needs an open day.
     #[error("no fiscal day is open")]
     NoOpenDay,
+    /// The day is being closed, so it takes no more receipts.
+    #[error("the fiscal day is being closed")]
+    DayClosing,
+    /// The day can't be closed until FDMS has all of it.
+    #[error("some messages have not been sent to FDMS yet; send them before closing the day")]
+    NotAllSent,
+    /// FDMS has records that this database doesn't. Usually an old backup was
+    /// restored. Nothing can be signed until the newer database is back.
+    #[error("signing is blocked: {0}")]
+    Blocked(String),
+    /// FDMS gave no answer. It may have the message, and sending it again is
+    /// safe.
+    #[error("FDMS did not answer: {0}")]
+    NoAnswer(String),
+    /// FDMS answered with something that isn't in the spec.
+    #[error("FDMS's answer to {0} can't be read")]
+    UnreadableAnswer(&'static str),
+    /// FDMS refused for a reason that isn't about the receipt, such as an
+    /// outage, a device that isn't active or an old certificate.
+    #[error("FDMS refused {operation} with status {status} {code}")]
+    FdmsRefused {
+        /// What was asked.
+        operation: &'static str,
+        /// The HTTP status.
+        status: u16,
+        /// FDMS's error code, or nothing if it gave none.
+        code: String,
+    },
+    /// FDMS will never take this receipt as it is. Nothing after it can be sent.
+    #[error(
+        "FDMS refused receipt {0} itself; it has to be sorted out before anything else is sent"
+    )]
+    NeedsAttention(ReceiptGlobalNo),
     /// The idempotency key belongs to another receipt.
     #[error("this idempotency key was used for a receipt with different content")]
     KeyReused,
