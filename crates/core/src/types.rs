@@ -7,7 +7,7 @@ use core::fmt;
 use core::str::FromStr;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{DateTime, Datelike, Months, NaiveDate, NaiveDateTime, TimeDelta};
 use sha2::{Digest, Sha256};
 
 /// A value that cannot be used in signed data, and what was expected.
@@ -348,10 +348,13 @@ text!(
 );
 text!(
     /// The buyer's registered name.
+    ///
+    /// §4.7 allows 250 characters, but ZIMRA's Swagger file allows 200, and a
+    /// longer name would be refused after the receipt took its number.
     BuyerName,
     "buyer name",
-    250,
-    "1 to 250 characters"
+    200,
+    "1 to 200 characters"
 );
 
 macro_rules! digit_text {
@@ -419,6 +422,27 @@ impl ReceiptType {
             Self::DebitNote => "DEBITNOTE",
         }
     }
+
+    /// The name used in requests to FDMS.
+    pub const fn fdms_name(self) -> &'static str {
+        match self {
+            Self::FiscalInvoice => "FiscalInvoice",
+            Self::CreditNote => "CreditNote",
+            Self::DebitNote => "DebitNote",
+        }
+    }
+}
+
+/// Parses the name used in requests to FDMS.
+impl FromStr for ReceiptType {
+    type Err = InvalidValue;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        [Self::FiscalInvoice, Self::CreditNote, Self::DebitNote]
+            .into_iter()
+            .find(|kind| kind.fdms_name() == s)
+            .ok_or(invalid("receipt type", "a name from §5.4.6"))
+    }
 }
 
 /// How a receipt was paid. Declared in the order of §5.4.5, which is the order
@@ -453,6 +477,39 @@ impl MoneyType {
             Self::BankTransfer => "BANKTRANSFER",
             Self::Other => "OTHER",
         }
+    }
+
+    /// The name used in requests to FDMS.
+    pub const fn fdms_name(self) -> &'static str {
+        match self {
+            Self::Cash => "Cash",
+            Self::Card => "Card",
+            Self::MobileWallet => "MobileWallet",
+            Self::Coupon => "Coupon",
+            Self::Credit => "Credit",
+            Self::BankTransfer => "BankTransfer",
+            Self::Other => "Other",
+        }
+    }
+}
+
+/// Parses the name used in requests to FDMS.
+impl FromStr for MoneyType {
+    type Err = InvalidValue;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        [
+            Self::Cash,
+            Self::Card,
+            Self::MobileWallet,
+            Self::Coupon,
+            Self::Credit,
+            Self::BankTransfer,
+            Self::Other,
+        ]
+        .into_iter()
+        .find(|kind| kind.fdms_name() == s)
+        .ok_or(invalid("money type", "a name from §5.4.5"))
     }
 }
 
@@ -497,7 +554,20 @@ impl fmt::Display for LocalDate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LocalDateTime(NaiveDateTime);
 
+/// Zimbabwe is two hours ahead of UTC all year.
+const ZIMBABWE_OFFSET_SECONDS: i64 = 2 * 60 * 60;
+
 impl LocalDateTime {
+    /// The time in Zimbabwe at a Unix time in seconds, whatever time zone the
+    /// machine is set to. `None` outside the years 1 to 9999.
+    pub fn in_zimbabwe(unix_seconds: i64) -> Option<Self> {
+        let local = unix_seconds.checked_add(ZIMBABWE_OFFSET_SECONDS)?;
+        DateTime::from_timestamp(local, 0)
+            .map(|at| at.naive_utc())
+            .filter(|at| four_digit_year(at.date()))
+            .map(Self)
+    }
+
     /// The calendar date.
     pub const fn date(self) -> LocalDate {
         LocalDate(self.0.date())
