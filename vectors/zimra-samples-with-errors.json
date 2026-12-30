@@ -1,0 +1,216 @@
+{
+  "warning": "ZIMRA's published samples whose hash does NOT follow the documented rules. hashedString is the text that reproduces the published hash. Never change the code to match these.",
+  "receipts": [
+    {
+      "id": "fiscal-invoice-1",
+      "fault": "a space before the previous hash",
+      "receipt": {
+        "deviceId": 321,
+        "receiptType": "FiscalInvoice",
+        "receiptCurrency": "ZWL",
+        "receiptGlobalNo": 432,
+        "receiptDate": "2019-09-19T15:43:12",
+        "receiptTotal": "9450.00",
+        "receiptTaxes": [
+          {
+            "taxId": 1,
+            "taxCode": "A",
+            "taxPercent": null,
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "2500.00"
+          },
+          {
+            "taxId": 2,
+            "taxCode": "B",
+            "taxPercent": "0",
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "3500.00"
+          },
+          {
+            "taxId": 3,
+            "taxCode": "C",
+            "taxPercent": "15",
+            "taxAmount": "150.00",
+            "salesAmountWithTax": "1150.00"
+          },
+          {
+            "taxId": 3,
+            "taxCode": "D",
+            "taxPercent": "15",
+            "taxAmount": "300.00",
+            "salesAmountWithTax": "2300.00"
+          }
+        ],
+        "previousReceiptHash": "hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k="
+      },
+      "hashedString": "321FISCALINVOICEZWL4322019-09-19T15:43:12945000A0250000B0.000350000C15.0015000115000D15.0030000230000 hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k=",
+      "publishedHash": "zDxEalWUpwX2BcsYxRUAEfY/13OaCrTwDt01So3a6uU="
+    },
+    {
+      "id": "fiscal-invoice-2",
+      "fault": "only the taxes, a space and the previous hash; fields 1 to 6 are missing",
+      "receipt": {
+        "deviceId": 322,
+        "receiptType": "FiscalInvoice",
+        "receiptCurrency": "USD",
+        "receiptGlobalNo": 85,
+        "receiptDate": "2019-09-19T09:23:07",
+        "receiptTotal": "40.35",
+        "receiptTaxes": [
+          {
+            "taxId": 1,
+            "taxCode": null,
+            "taxPercent": null,
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "7.00"
+          },
+          {
+            "taxId": 2,
+            "taxCode": null,
+            "taxPercent": "0",
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "10.00"
+          },
+          {
+            "taxId": 3,
+            "taxCode": null,
+            "taxPercent": "14.5",
+            "taxAmount": "0.05",
+            "salesAmountWithTax": "0.35"
+          }
+        ],
+        "previousReceiptHash": "hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k="
+      },
+      "hashedString": "07000.000100014.50535 hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k=",
+      "publishedHash": "2zInR7ciOQ9PbtQlKaU5XoktQ/4/y1XShfzEEoSVO7s="
+    },
+    {
+      "id": "credit-note-1",
+      "fault": "a space after the total",
+      "receipt": {
+        "deviceId": 321,
+        "receiptType": "CreditNote",
+        "receiptCurrency": "ZWL",
+        "receiptGlobalNo": 432,
+        "receiptDate": "2020-09-19T15:43:12",
+        "receiptTotal": "-9450.00",
+        "receiptTaxes": [
+          {
+            "taxId": 1,
+            "taxCode": "A",
+            "taxPercent": null,
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "-2500.00"
+          },
+          {
+            "taxId": 2,
+            "taxCode": "B",
+            "taxPercent": "0",
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "-3500.00"
+          },
+          {
+            "taxId": 3,
+            "taxCode": "C",
+            "taxPercent": "15",
+            "taxAmount": "-150.00",
+            "salesAmountWithTax": "-1150.00"
+          },
+          {
+            "taxId": 3,
+            "taxCode": "D",
+            "taxPercent": "15",
+            "taxAmount": "-300.00",
+            "salesAmountWithTax": "-2300.00"
+          }
+        ],
+        "previousReceiptHash": "hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k="
+      },
+      "hashedString": "321CREDITNOTEZWL4322020-09-19T15:43:12-945000 A0-250000B0.000-350000C15.00-15000-115000D15.00-30000-230000hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k=",
+      "publishedHash": "Wu21g3N0fPIa67pnAp+FZkaEfBiv696B+4QoJCWRIcY="
+    },
+    {
+      "id": "debit-note-1",
+      "fault": "a space after the total; its table also lists tax code C twice where the hashed text has C and D",
+      "receipt": {
+        "deviceId": 321,
+        "receiptType": "DebitNote",
+        "receiptCurrency": "ZWL",
+        "receiptGlobalNo": 432,
+        "receiptDate": "2020-09-19T15:43:12",
+        "receiptTotal": "9450.00",
+        "receiptTaxes": [
+          {
+            "taxId": 1,
+            "taxCode": "A",
+            "taxPercent": null,
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "2500.00"
+          },
+          {
+            "taxId": 2,
+            "taxCode": "B",
+            "taxPercent": "0",
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "3500.00"
+          },
+          {
+            "taxId": 3,
+            "taxCode": "C",
+            "taxPercent": "15",
+            "taxAmount": "150.00",
+            "salesAmountWithTax": "1150.00"
+          },
+          {
+            "taxId": 3,
+            "taxCode": "D",
+            "taxPercent": "15",
+            "taxAmount": "300.00",
+            "salesAmountWithTax": "2300.00"
+          }
+        ],
+        "previousReceiptHash": "hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k="
+      },
+      "hashedString": "321DEBITNOTEZWL4322020-09-19T15:43:12945000 A0250000B0.000350000C15.0015000115000D15.0030000230000hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k=",
+      "publishedHash": "PHcormpq5Ppb/6Quh8iOY3bDq4B4cPW5hsENb65iK/I="
+    },
+    {
+      "id": "debit-note-2",
+      "fault": "a space inside the time",
+      "receipt": {
+        "deviceId": 322,
+        "receiptType": "DebitNote",
+        "receiptCurrency": "USD",
+        "receiptGlobalNo": 85,
+        "receiptDate": "2020-09-19T09:23:07",
+        "receiptTotal": "40.35",
+        "receiptTaxes": [
+          {
+            "taxId": 1,
+            "taxCode": null,
+            "taxPercent": null,
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "7.00"
+          },
+          {
+            "taxId": 2,
+            "taxCode": null,
+            "taxPercent": "0",
+            "taxAmount": "0.00",
+            "salesAmountWithTax": "10.00"
+          },
+          {
+            "taxId": 3,
+            "taxCode": null,
+            "taxPercent": "14.5",
+            "taxAmount": "3.00",
+            "salesAmountWithTax": "23.00"
+          }
+        ],
+        "previousReceiptHash": "hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k="
+      },
+      "hashedString": "322DEBITNOTEUSD852020-09-19T09:23: 07403507000.000100014.503002300hNVJXP/ACOiE8McD3pKsDlqBXpuaUqQOfPnMyfZWI9k=",
+      "publishedHash": "YOLYzYhCaaLN2yxrM574B83WUhxSkg52uc1hrM4g8Dw="
+    }
+  ]
+}
