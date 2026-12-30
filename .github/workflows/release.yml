@@ -1,12 +1,16 @@
 name: Release
 
-# Makes the downloads. A version tag also puts them in a draft release, which
-# nobody else sees until the maintainer publishes it. See docs/releasing.md.
+# Makes the downloads. If asked, it also puts them in a draft release. Nobody
+# else sees that, and there is no tag, until the maintainer publishes it. See
+# docs/releasing.md.
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      draft:
+        description: Make a draft release
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -64,14 +68,13 @@ jobs:
           if-no-files-found: error
 
   draft:
-    if: github.ref_type == 'tag'
+    if: inputs.draft && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     env:
-      TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
@@ -85,11 +88,18 @@ jobs:
             echo "::error::The release notes aren't finished. See docs/releasing.md."
             exit 1
           fi
-          # Fails if the tag isn't the version that was built.
-          ls "dist/tela-${TAG#v}-test-only-linux-x86_64.tar.gz" \
-             "dist/tela-${TAG#v}-test-only-windows-x86_64.zip"
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          ls "dist/tela-$version-test-only-linux-x86_64.tar.gz" \
+             "dist/tela-$version-test-only-windows-x86_64.zip"
+          # Drafts are in this list too.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > /tmp/releases
+          if grep -Fx "v$version" /tmp/releases; then
+            echo "::error::There is a release or a draft of v$version already."
+            exit 1
+          fi
+          echo "TAG=v$version" >> "$GITHUB_ENV"
           cd dist && sha256sum tela-* > SHA256SUMS && cat SHA256SUMS
       - run: |
-          gh release create "$TAG" --verify-tag --draft --prerelease \
+          gh release create "$TAG" --target "$GITHUB_SHA" --draft --prerelease \
             --title "Tela $TAG, for ZIMRA's test system only" \
             --notes-file packaging/release-notes.md dist/*

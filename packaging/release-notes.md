@@ -13,13 +13,31 @@ The first release of Tela, open-source fiscalisation middleware for Zimbabwe's F
 
 ## Tested against ZIMRA
 
-FILL IN after the test day: the date, what ZIMRA accepted, and which open questions in DESIGN.md it settled.
+On 30 December 2026, Tela's command line registered a device on ZIMRA's test system and ran three whole fiscal days there. That was on Linux, built from the source and not from these downloads, which have the same code for signing and sending. ZIMRA accepted all twelve receipts without errors, and closed each day automatically.
 
-## Not there yet
+| Day | Currencies | Taxes |
+|---|---|---|
+| 1 | USD | Exempt and 0% |
+| 2 | USD and ZWG | Exempt and 0% |
+| 3 | USD and ZWG | 15.5% and exempt, paid by cash and card |
+
+That covers invoices, credit notes, prices with and without tax, signatures, and the totals that close a day. On day 3, ZIMRA accepted tax worked out on the sum of the lines, and half a cent rounded up.
+
+## Not proven with ZIMRA yet
+
+- **How big a rounding difference ZIMRA allows.** It accepted Tela's rounding, which doesn't show that it would refuse another.
+- **Half a cent of tax on a credit note.**
+- **A price times a quantity that needs rounding**, as with goods sold by weight.
+- **The local API, sending again after a failure, and renewing a certificate.** These have only been tested against a fake FDMS.
+- **The Windows program.** Its tests pass, but it hasn't been used with ZIMRA's system.
+
+[Section 13 of the design](https://github.com/cbalufu/tela-fiscal/blob/main/DESIGN.md#13-open-questions) has the full list. If you find an answer, please [open an issue](https://github.com/cbalufu/tela-fiscal/issues), without taxpayer details or keys.
+
+## Not built yet
 
 - ZIMRA's live system
 - signing keys held in hardware
-- selling through a long outage with ZIMRA's offline mode
+- ZIMRA's offline mode. Tela does keep selling through an outage, and sends the receipts afterwards
 - databases other than SQLite
 - libraries for Android and iPhone
 
