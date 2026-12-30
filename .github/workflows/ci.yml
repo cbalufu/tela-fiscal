@@ -53,6 +53,21 @@ jobs:
           export AR_aarch64_linux_android="$ndk/llvm-ar"
           cargo +1.89 check --locked --target aarch64-linux-android
 
+  # The test app for DESIGN.md milestone 2. Signed in to GitHub, anyone can
+  # download it to a phone from the run's page.
+  android-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - run: crates/ffi/android-check/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          path: crates/ffi/android-check/build/outputs/apk/debug/tela-check-debug.apk
+          archive: false
+          if-no-files-found: error
+
   portability-ios:
     # Intel: this only cross-compiles, and the arm64 Macs often have none free.
     runs-on: macos-26-intel
