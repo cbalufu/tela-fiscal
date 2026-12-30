@@ -107,8 +107,9 @@ pub(crate) fn tax_within(amount: Cents, percent: TaxPercent) -> Option<Cents> {
     )
 }
 
-/// The tax to add to an amount that excludes it. `None` if out of range.
-pub(crate) fn tax_on(amount: Cents, percent: TaxPercent) -> Option<Cents> {
+/// The tax to add to an amount that excludes it, rounded like a receipt's.
+/// `None` if out of range.
+pub fn tax_on(amount: Cents, percent: TaxPercent) -> Option<Cents> {
     let rate = i128::from(percent.hundredths());
     divide(i128::from(amount.get()).checked_mul(rate)?, 10_000)
 }

@@ -4,7 +4,7 @@
 
 *Tela* means "to pay tax" in Tonga.
 
-- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, sends them in order and closes days, tested against a fake FDMS. The real connection, with registration, certificates and mutual TLS, is built and tested against a stand-in HTTPS server. So are the local HTTP API and the command line. None of this has been run against FDMS.
+- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, sends them in order and closes days. The real connection, with registration, certificates and mutual TLS, is built, and so are the local HTTP API and the command line. On 30 December 2026 the command line registered a device on ZIMRA's test system and ran three whole days there (milestone 3). The rest, including the API, recovery and certificate renewal, has only been tested against a fake FDMS.
 - **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
 - **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
 
@@ -118,13 +118,13 @@ Join `deviceID`, `fiscalDayNo`, the date the day was **opened** (`YYYY-MM-DD`) a
 
 Each counter line is the counter type, currency, tax percentage **or** money type, and value in cents. Leave out counters that are zero. The written sort order is type, then currency alphabetically, then taxID or money type.
 
-**OPEN:** ZIMRA's own sample puts currency last. The written order has worked for days with one currency or one tax, which can't tell the two apart. The sample's stray `L` is a typo. See section 13.
+ZIMRA's own sample puts currency last, but FDMS follows the written order. The sample's stray `L` is a typo. See section 13.
 
 ### 5.3 Signature
 
-- Prefer ECDSA P-256 with SHA-256; RSA 2048 with SHA-256 is the alternative. `core` supports both. Question 1 in section 13 affects only ECDSA, because an RSA signature has one encoding.
+- Prefer ECDSA P-256 with SHA-256; RSA 2048 with SHA-256 is the alternative. `core` supports both.
 - Hash **once**. Most libraries hash internally when given a message, so passing them an existing hash can hash it twice. Test this explicitly.
-- **OPEN:** whether ECDSA signatures must be DER or raw `r||s`. The spec doesn't say. Android and Apple normally return DER; Windows CNG and TPMs return raw values. `core` converts between them, and sends DER on the evidence in section 13.
+- ECDSA signatures are sent as DER, which FDMS accepts. The spec doesn't say which it wants. Android and Apple normally return DER; Windows CNG and TPMs return raw values. `core` converts between them.
 - `core` checks every new signature against the signer's own public key, so a signer that hashes twice is caught before the receipt takes a number.
 
 ### 5.4 QR code (§11)
@@ -148,7 +148,7 @@ The spec describes the MD5 input as the hexadecimal signature. Read this as the 
 
 - **Line total:** price × quantity, rounded to the cent. ZIMRA's own sample invoice (§10.1) prints 0.555 × 1081.08 = 599.9994 as 600.00.
 - **Tax:** once for each tax, on the sum of its lines, never line by line. Prices with tax: sum × rate ÷ (100 + rate). Prices without tax: sum × rate ÷ 100.
-- **OPEN:** halves round away from zero. The spec doesn't say how to round, or how big a difference FDMS accepts. All rounding goes through one function, `divide` in `amounts.rs`. See question 9.
+- Halves round away from zero. The spec doesn't say how to round. FDMS accepted 3.00 without tax at 15.5%, which is exactly 46.5 cents of tax, as 0.47. **OPEN:** how big a difference FDMS accepts, so that doesn't show that 0.46 would be refused. All rounding goes through one function, `divide` in `amounts.rs`. See question 9.
 
 At 14.5%, 15% and 15.5%, tax on prices that include it never lands exactly on half a cent. There, the choice only affects line totals and prices without tax.
 
@@ -419,7 +419,7 @@ pub trait Signer: Send + Sync {
 
 - Mutual TLS uses the same key, so the TLS layer calls the `Signer` too.
 - With an RSA key, Tela connects with TLS 1.2 only. TLS 1.3 wants PSS padding, but receipts need the older kind, so that is what a `Signer` makes. ECDSA works with both versions.
-- TLS and the CSR always use DER for ECDSA, whatever the answer to question 1.
+- TLS and the CSR always use DER for ECDSA too.
 - The CSR is PKCS#10 in PEM. Its common name is `ZIMRA-<serial number>-<10-digit device ID>` (§4.2).
 - Start renewing a month before expiry with `issueCertificate`, while no fiscal day is open. An expired certificate stops submission.
 - **A certificate is checked before it is saved:** it must be for this device and this key.
@@ -496,7 +496,7 @@ Errors have a stable `code`, a plain message, and the matching FDMS rule where t
 
 ### Command line
 
-All of these are built, for the test environment only. `test-day` does everything milestone 3 asks for in one go, and carries on with the same day if it is interrupted. With `--second-currency` it also settles question 2.
+All of these are built, for the test environment only. `test-day` does everything milestone 3 asks for in one go, and carries on with the same day if it is interrupted. It uses the highest tax rate it can, amounts that need rounding, and cash and card. `--second-currency` does the same in another currency, which tests the order of the counters.
 
 Only one Tela can use a folder, so the other commands don't work while `tela serve` runs. `tela submit` uses the invoice number as the idempotency key, so the same file never gives two receipts. `tela support-export` leaves out buyers, items, amounts, invoice numbers, taxpayer and device numbers, because it may end up in a public issue.
 
@@ -528,7 +528,7 @@ Property that must always hold: **after any crash, timeout or retry, there are n
 
 1. **Core.** Both clean vectors pass, along with QR and counter tests.
 2. **Android check.** Sign one receipt on a phone in airplane mode; the hash matches desktop. This proves the mobile route early. The app for it is in `crates/ffi/android-check`.
-3. **Test environment.** Register, open, submit an invoice and a credit note, close cleanly. Settles most OPEN items and gives new vectors.
+3. **Test environment.** Register, open, submit an invoice and a credit note, close cleanly. **Passed on 30 December 2026**, then again with two currencies, and again with tax at 15.5%.
 4. **Service.** API, SQLite storage, queue, recovery, fake FDMS, crash tests.
 5. **`v0.1` public release.** Test environment only, clearly labelled. [`docs/releasing.md`](docs/releasing.md) says what has to be true first.
 6. **Android**, with Keystore.
@@ -565,27 +565,27 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 
 ### Evidence so far
 
-None of this replaces running Tela itself against the test environment. "The earlier client" is the maintainer's own closed-source FDMS client, which has registered devices, sent receipts and closed days there. "zimra-fdms" is an MIT-licensed [TypeScript client](https://github.com/munashe-chivandire/zimra-fdms) whose README says it was checked against ZIMRA's test environment. We have not verified that claim.
+"The test day" is Tela's own run on ZIMRA's test system on 30 December 2026, on Linux. It registered a device that other software had used, with a new P-256 key, and continued from that software's last day and receipt. It opened a day and sent an invoice and a credit note in USD. FDMS accepted both without validation errors, and closed the day automatically. "The second test day", on the same date, did the same in USD and ZWG. Those two days used only the exempt and 0% taxes, and their closes had totals for cash only. "The third test day", still on that date, was in USD and ZWG with tax at 15.5% and an exempt line, and with totals for cash and card. FDMS accepted its six receipts without validation errors, and closed it automatically. "The earlier client" is the maintainer's own closed-source FDMS client, which has registered devices, sent receipts and closed days there. "zimra-fdms" is an MIT-licensed [TypeScript client](https://github.com/munashe-chivandire/zimra-fdms) whose README says it was checked against ZIMRA's test environment. We have not verified that claim.
 
 | # | Status | Evidence | What Tela does |
 |---|---|---|---|
-| 1 | Open | The earlier client has only used RSA keys there. zimra-fdms reports that FDMS rejects raw signatures with RCPT020 and accepts DER | Sends DER. RSA avoids the question |
-| 2 | Open | The earlier client uses the written order, and a day with two currencies closed automatically. That day had one tax, so both orders give the same text. The sample in §13.3.1 follows type, then taxID or money type, then currency. zimra-fdms uses the written order and reports successful closes, but doesn't say whether any had two currencies | Follows the written order |
+| 1 | **Settled: DER** | On the test day, FDMS accepted two receipts and a day close that were signed with a P-256 key and sent as DER. Tela hasn't tried raw signatures. zimra-fdms reports that FDMS rejects those with RCPT020 | Sends DER |
+| 2 | **Settled:** as written | On the third test day, FDMS closed a day automatically that had two currencies, two taxes, and both cash and card. Currency came before taxID and before money type. The sample's order gives another text. The earlier client uses the written order, and a day with two currencies closed automatically. That day had one tax, so both orders give the same text. The sample in §13.3.1 follows type, then taxID or money type, then currency. zimra-fdms uses the written order and reports successful closes, but doesn't say whether any had two currencies | Follows the written order |
 | 3 | **Settled: a typo** | The earlier client adds no `L`, and its days closed automatically | Adds no `L` |
 | 4 | **Settled for cash and card** | The earlier client closed a day with cash before card. §5.4.5 numbers the money types. The sample in §13.3.1 has cash before card, which is that order; the one in §13.3.2 has card first. zimra-fdms uses the numbers | Sorts by number |
 | 5 | **Settled** for the calls version 1 needs | The earlier client uses the paths and headers in section 7.1. A copy of ZIMRA's Swagger file in zimra-fdms agrees | Not needed yet |
 | 6 | **Settled: yes** | The published test-mode receipt matches raw bytes only. The earlier client's receipts showed as valid on ZIMRA's site | Uses raw bytes |
-| 7 | Likely answer | "Reset Device Activation" in ZIMRA's portal, then register again. Written down for the earlier client, with no record of a test | Not needed yet |
+| 7 | Likely answer | "Reset Device Activation" in ZIMRA's portal, then register again. Written down for the earlier client, with no record of a test. On the test day, a device registered by other software was registered again with a new key, and its numbers carried on. Whether its activation had been reset first isn't recorded | Not needed yet |
 | 8 | Partly settled | A Red receipt is stored and can't be withdrawn. The day has to be closed in ZIMRA's portal, and a credit note reverses the receipt | Not needed yet |
-| 9 | Open | The earlier client rounds halves away from zero, once per tax, and FDMS accepted its receipts. The difference FDMS tolerates was not measured | Does the same, and expects line totals to match exactly |
+| 9 | Open | The earlier client rounds halves away from zero, once per tax, and FDMS accepted its receipts. On the third test day it accepted tax worked out once for the sum of two lines (1.04, where rounding each line gives 1.05), and exactly 46.5 cents rounded up to 0.47. It also accepted a credit note's tax of -0.60. These show that Tela's rounding is accepted, not that another would be refused. The difference FDMS tolerates was not measured. A half cent on a credit note, and a price × quantity that needs rounding, haven't been tried | Does the same, and expects line totals to match exactly |
 | 11 | Open | Only the two rules, which contradict each other here | Refuses it, following RCPT025 |
 | 12 | Open | The earlier client requires ten digits. ZIMRA's sample invoices print eight, nine and ten | Requires ten |
 | 15 | Open | The product built on the earlier client signs them again in the next day, under the same global numbers. Tela never signs a saved receipt twice, so it doesn't | Leaves them in the queue |
-| 17 | Likely fine | The earlier client connects with Go's TLS, which also refuses to be asked for a certificate after the handshake. Go accepts some older ciphers that Tela doesn't | Offers TLS 1.2 and 1.3 |
-| 18 | Likely yes | The earlier client connects with the system's list of authorities and no extra one | Uses Mozilla's list |
+| 17 | **Settled: they work together** | Tela connected with its certificate on the test day. Which version and cipher were used wasn't recorded | Offers TLS 1.2 and 1.3 |
+| 18 | **Settled: yes** | Tela connected on the test day, and trusts only that list | Uses Mozilla's list |
 | 19 | Open | The product built on the earlier client refuses to sign when its clock is more than five minutes ahead. That limit is its own choice, not ZIMRA's | Does the same (section 8.4) |
 
-Settle 1 and 2 first. A wrong answer to either means rejected receipts or days that won't close.
+None of the open ones stops an ordinary day on the test system.
 
 ## 14. Where knowledge may come from
 

@@ -176,11 +176,20 @@ fn a_whole_test_day_runs_and_can_run_again() -> Result {
     assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
     let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
     assert!(ok && screen.contains("closed day 1"), "{screen}");
-    assert_eq!(rig.fake.receipts().len(), 2);
+    // The highest rate is used, and rounded once for each tax, halves up.
+    for expected in [
+        "tax 3 (15.50%) and tax 2 (0.00%)",
+        "USD 13.32, with 1.04 tax",
+        "USD -4.44, with -0.60 tax",
+        "USD 3.47, with 0.47 tax",
+    ] {
+        assert!(screen.contains(expected), "{screen}");
+    }
+    assert_eq!(rig.fake.receipts().len(), 3);
     let two = "test-day --device 321 --second-currency ZWG";
     let (ok, screen) = rig.run(two, &[PASSPHRASE])?;
     assert!(ok && screen.contains("closed day 2"), "{screen}");
-    assert_eq!(rig.fake.receipts().len(), 6);
+    assert_eq!(rig.fake.receipts().len(), 9);
     Ok(())
 }
 
@@ -214,7 +223,7 @@ fn numbers_used_by_other_software_are_not_used_again() -> Result {
     rig.fdms.reset_activation();
     let command = format!("{REGISTER} --last-receipt 5");
     let (ok, screen) = rig.run_in(elsewhere, &command, &answers)?;
-    assert!(ok && screen.contains("after receipt 433"), "{screen}");
+    assert!(ok && screen.contains("after receipt 434"), "{screen}");
     for bad in ["0", "x"] {
         assert!(!rig.run(&format!("{REGISTER} --last-receipt {bad}"), &[])?.0);
     }
@@ -253,14 +262,8 @@ fn a_device_from_other_software_carries_on_from_its_last_day() -> Result {
         .iter()
         .map(|it| (it.day_no, it.global_no))
         .collect();
-    let expected = [
-        (42, 208),
-        (42, 209),
-        (43, 210),
-        (43, 211),
-        (43, 212),
-        (43, 213),
-    ];
+    let first = (208..=210).map(|no| (42, no));
+    let expected: Vec<_> = first.chain((211..=216).map(|no| (43, no))).collect();
     assert_eq!(numbers, expected);
     assert!(receipts.iter().all(|it| it.problems.is_empty()));
     Ok(())
@@ -274,10 +277,10 @@ fn an_interrupted_test_day_carries_on_without_repeating_a_receipt() -> Result {
     rig.fake.fail_after(4, Fault::Refused(503, ""));
     let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
     assert!(!ok && screen.contains("503"), "{screen}");
-    rig.fake.fail_after(3, Fault::AnswerLost);
+    rig.fake.fail_after(4, Fault::AnswerLost);
     let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
     assert!(ok && screen.contains("Carrying on"), "{screen}");
-    assert_eq!(rig.fake.receipts().len(), 2);
+    assert_eq!(rig.fake.receipts().len(), 3);
     Ok(())
 }
 

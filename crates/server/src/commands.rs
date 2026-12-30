@@ -31,8 +31,8 @@ Tela, for ZIMRA's TEST system only. Not affiliated with or endorsed by ZIMRA.
   tela status --device <number>
       Asks ZIMRA where the device stands.
   tela test-day --device <number>
-      Opens a day, issues an invoice and a credit note, and closes the day. Add
-      --second-currency <code> to do the same in another currency too.
+      Opens a day, issues two invoices and a credit note, and closes the day.
+      Add --second-currency <code> to do the same in another currency too.
   tela renew --device <number>
       Renews the device certificate.
 

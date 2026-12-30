@@ -4,9 +4,9 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 
 *Tela* means "to pay tax" in Tonga.
 
-> **Not ready for use.** Tela has not been run against the real FDMS yet, only against a fake one. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
+> **Not ready for use, and for ZIMRA's test system only.** On 30 December 2026, Tela ran its first three whole days there: it registered a device, and FDMS accepted its invoices and credit notes, with tax at 15.5% and in two currencies, and closed each day. The rest has only been tested against a fake FDMS. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
 
-**[Getting started](docs/getting-started.md)** goes from the download to a first test receipt. The first downloads come with `v0.1`, once Tela has passed a whole test day on ZIMRA's test system. Until then, build it as below.
+**[Getting started](docs/getting-started.md)** goes from the download to a first test receipt. The first downloads come with `v0.1`. Until then, build it as below.
 
 ## What works today
 
@@ -59,7 +59,7 @@ cargo run -p tela-fiscal -- status --device 123
 cargo run -p tela-fiscal -- test-day --device 123
 ```
 
-`test-day` opens a day, issues an invoice and a credit note, and closes the day. The command asks for the activation key without showing it. Never put the key in the command itself.
+`test-day` opens a day, issues two invoices and a credit note, and closes the day. The command asks for the activation key without showing it. Never put the key in the command itself.
 
 `crates/ffi` has a small Android app that signs a made-up receipt without a connection and compares its hash with a computer's. [Its README](crates/ffi/android-check/README.md) says how to run it.
 
