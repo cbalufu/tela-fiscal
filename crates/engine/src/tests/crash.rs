@@ -136,6 +136,13 @@ impl Transaction for CrashingTransaction<'_> {
     fn day_receipts(&mut self, device: DeviceId, day: FiscalDayNo) -> Stored<Vec<ReceiptRow>> {
         self.0.day_receipts(device, day)
     }
+    fn marked_receipts(
+        &mut self,
+        device: DeviceId,
+        day: FiscalDayNo,
+    ) -> Stored<Vec<(ReceiptGlobalNo, String)>> {
+        self.0.marked_receipts(device, day)
+    }
     fn invoice_no_used(&mut self, device: DeviceId, invoice_no: &InvoiceNo) -> Stored<bool> {
         self.0.invoice_no_used(device, invoice_no)
     }

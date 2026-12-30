@@ -137,16 +137,35 @@ pub(crate) fn call(
     if (200..300).contains(&status) {
         return Ok(Ok(body));
     }
-    let code = serde_json::from_str::<ErrorAnswer>(&body)
-        .ok()
-        .and_then(|answer| answer.error_code)
-        .unwrap_or_default();
     Ok(Err(Refusal {
         operation: request.operation,
         status,
-        code,
+        code: error_code(&body),
         body,
     }))
+}
+
+/// FDMS's code for a refusal, such as `FISC01`, or nothing if it gave none.
+///
+/// It belongs in `errorCode`, but the maintainer's earlier client has seen it
+/// under another name, and only inside the text.
+fn error_code(body: &str) -> String {
+    let answer = serde_json::from_str::<ErrorAnswer>(body).ok();
+    if let Some(code) = answer.and_then(|answer| answer.error_code)
+        && !code.is_empty()
+    {
+        return code;
+    }
+    // Whole words only: `RCPT02` refuses a receipt, and `RCPT020` is a rule.
+    body.split(|c: char| !c.is_ascii_alphanumeric())
+        .find(|word| {
+            ["DEV", "FISC", "RCPT"].iter().any(|kind| {
+                word.strip_prefix(kind)
+                    .is_some_and(|no| no.len() == 2 && no.bytes().all(|b| b.is_ascii_digit()))
+            })
+        })
+        .unwrap_or_default()
+        .to_owned()
 }
 
 pub(crate) fn acknowledgement(body: &str) -> Option<Acknowledgement> {

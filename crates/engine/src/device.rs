@@ -45,7 +45,7 @@ pub struct Standing {
 }
 
 /// The latest fiscal day.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandingDay {
     /// Its number.
     pub day_no: FiscalDayNo,
@@ -55,6 +55,9 @@ pub struct StandingDay {
     pub state: DayState,
     /// The most hours it may stay open. After that it takes no receipts.
     pub max_hours: u32,
+    /// Its receipts that FDMS marked in a way that keeps it from closing. None
+    /// once it is closed.
+    pub faulty: Vec<ReceiptGlobalNo>,
 }
 
 impl Device {
@@ -96,13 +99,9 @@ impl Device {
     pub fn save_config(&self, response: &str) -> Result<DeviceConfig, EngineError> {
         let config = DeviceConfig::from_response(response)?;
         self.transact(|tx| {
-            // FDMS gives each response its own ID, so only the parts Tela uses
-            // are compared.
-            let unchanged = match tx.latest_config(self.id)? {
-                Some(latest) => DeviceConfig::from_response(&latest.response)? == config,
-                None => false,
-            };
-            if !unchanged {
+            // Any change is kept, also in parts that Tela doesn't use (§9).
+            let latest = tx.latest_config(self.id)?;
+            if latest.is_none_or(|latest| content(&latest.response) != content(response)) {
                 tx.add_config(self.id, response)?;
             }
             Ok(())
@@ -132,11 +131,20 @@ impl Device {
             let day = match tx.latest_day(self.id)? {
                 Some(day) => {
                     let config = tx.config(self.id, day.config_id)?;
+                    let marked = if day.state == DayState::Closed {
+                        Vec::new()
+                    } else {
+                        tx.marked_receipts(self.id, day.day_no)?
+                    };
+                    let faulty = marked.into_iter().filter(|(_, response)| {
+                        fdms::acknowledgement(response).is_none_or(|it| it.stops_the_close())
+                    });
                     Some(StandingDay {
                         day_no: day.day_no,
                         opened_at: day.opened_at,
                         state: day.state,
                         max_hours: DeviceConfig::from_response(&config.response)?.day_max_hours,
+                        faulty: faulty.map(|(no, _)| no).collect(),
                     })
                 }
                 None => None,
@@ -428,6 +436,13 @@ impl Device {
             work(tx)
         })
     }
+}
+
+/// A getConfig response without the ID that FDMS gives to each answer.
+fn content(response: &str) -> Option<serde_json::Value> {
+    let mut content: serde_json::Value = serde_json::from_str(response).ok()?;
+    content.as_object_mut()?.remove("operationID");
+    Some(content)
 }
 
 /// The number after `last`, or the first one.

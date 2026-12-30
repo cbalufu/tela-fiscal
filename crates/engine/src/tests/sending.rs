@@ -145,6 +145,40 @@ fn any_failure_is_made_good_by_trying_again() -> Result {
     Ok(())
 }
 
+/// FDMS doesn't always put its code in `errorCode`.
+#[test]
+fn a_code_inside_a_sentence_counts_too() -> Result {
+    for calls in 0..9 {
+        let folder = Folder::new()?;
+        let fdms = Direct::new()?;
+        fdms.0.put_codes_in_text();
+        let (_engine, device) = open(&folder.database(), &TestClock::new())?;
+        device.open_day()?;
+        device.submit(&key_of("1")?, &sale("1")?)?;
+        // The opening is repeated after this, for one, and FDMS says FISC01.
+        fdms.0.fail_after(calls, Fault::AnswerLost);
+        send_all(&device, &fdms).map_err(|e| format!("at {calls}: {e}"))?;
+        assert!(matches!(close(&device, &fdms)?, Closing::Closed(_)));
+        assert_eq!(received(&fdms), [1]);
+    }
+
+    let folder = Folder::new()?;
+    let fdms = Direct::new()?;
+    fdms.0.put_codes_in_text();
+    let (_engine, device) = open(&folder.database(), &TestClock::new())?;
+    device.open_day()?;
+    device.submit(&key_of("1")?, &sale("1")?)?;
+    device.send_next(&fdms)?;
+    // A longer code that starts the same is another one.
+    fdms.0.fail_after(0, Fault::Refused(422, "RCPT020"));
+    let other = device.send_next(&fdms);
+    assert!(matches!(other, Err(EngineError::FdmsRefused { .. })));
+    fdms.0.fail_after(0, Fault::Refused(422, "RCPT02"));
+    let refused = device.send_next(&fdms);
+    assert!(matches!(refused, Err(EngineError::NeedsAttention(_))));
+    Ok(())
+}
+
 #[test]
 fn a_receipt_that_fdms_cannot_take_stops_the_queue() -> Result {
     let folder = Folder::new()?;

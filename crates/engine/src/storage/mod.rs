@@ -184,6 +184,13 @@ pub(crate) trait Transaction {
     fn latest_receipt(&mut self, device: DeviceId) -> Result<Option<ReceiptRow>>;
     /// The receipts of a day, in order.
     fn day_receipts(&mut self, device: DeviceId, day: FiscalDayNo) -> Result<Vec<ReceiptRow>>;
+    /// The receipts of a day that FDMS found something wrong with, in order,
+    /// with its answers.
+    fn marked_receipts(
+        &mut self,
+        device: DeviceId,
+        day: FiscalDayNo,
+    ) -> Result<Vec<(ReceiptGlobalNo, String)>>;
     fn invoice_no_used(&mut self, device: DeviceId, invoice_no: &InvoiceNo) -> Result<bool>;
     /// The sum of the notes that change a receipt.
     fn notes_total(&mut self, device: DeviceId, original: ReceiptGlobalNo) -> Result<Cents>;

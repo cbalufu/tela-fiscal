@@ -51,6 +51,35 @@ fn a_day_can_be_run_by_hand() -> Result {
 }
 
 #[test]
+fn a_day_opens_while_fdms_is_too_busy() -> Result {
+    for status in [408, 429, 503] {
+        let rig = registered()?;
+        rig.fdms.trouble(Trouble::Refused(status));
+        let (ok, screen) = rig.run("open-day --device 321", &[PASSPHRASE])?;
+        assert!(ok && screen.contains("Opened day 1"), "{status}: {screen}");
+    }
+    let rig = registered()?;
+    rig.fdms.trouble(Trouble::Refused(403));
+    assert!(!rig.run("open-day --device 321", &[PASSPHRASE])?.0);
+    Ok(())
+}
+
+#[test]
+fn any_invoice_number_can_be_submitted_twice() -> Result {
+    let rig = registered()?;
+    assert!(rig.run("open-day --device 321", &[PASSPHRASE])?.0);
+    for (no, invoice_no) in (1..).zip(["ዕ".repeat(50), "😀".repeat(25), "é".repeat(50)]) {
+        let command = submit(&rig, &invoice_no)?;
+        for _ in 0..2 {
+            let (ok, screen) = rig.run(&command, &[PASSPHRASE])?;
+            let signed = format!("Signed receipt {no} ");
+            assert!(ok && screen.contains(&signed), "{screen}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_support_export_gives_nothing_private_away() -> Result {
     let rig = registered()?;
     assert!(rig.run("open-day --device 321", &[PASSPHRASE])?.0);

@@ -73,6 +73,11 @@ impl Drop for Rig {
 
 impl Rig {
     fn new() -> Result<Self> {
+        Self::with(CONFIG, None)
+    }
+
+    /// With this config, and only taking signatures by this key.
+    fn with(config: &str, public_key: Option<Vec<u8>>) -> Result<Self> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let no = NEXT.fetch_add(1, Ordering::Relaxed);
         let id = DeviceId::new(321)?;
@@ -80,9 +85,9 @@ impl Rig {
             id,
             serial_no: "SN-1".to_owned(),
             activation_key: KEY.to_owned(),
-            config: CONFIG.to_owned(),
+            config: config.to_owned(),
         };
-        let fake = Arc::new(FakeFdms::new(id, None));
+        let fake = Arc::new(FakeFdms::new(id, public_key));
         Ok(Self {
             fdms: HttpsFdms::start(Arc::clone(&fake), device, &[&TLS13, &TLS12])?,
             fake,
@@ -176,6 +181,43 @@ fn a_whole_test_day_runs_and_can_run_again() -> Result {
     let (ok, screen) = rig.run(two, &[PASSPHRASE])?;
     assert!(ok && screen.contains("closed day 2"), "{screen}");
     assert_eq!(rig.fake.receipts().len(), 6);
+    Ok(())
+}
+
+#[test]
+fn a_test_day_charges_no_vat_for_someone_who_is_not_registered() -> Result {
+    let rig = Rig::with(&CONFIG.replace(r#""vatNumber": "123456789", "#, ""), None)?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
+    assert!(ok && screen.contains("closed day 1"), "{screen}");
+    Ok(())
+}
+
+#[test]
+fn numbers_used_by_other_software_are_not_used_again() -> Result {
+    let answers = [KEY, "yes", PASSPHRASE, PASSPHRASE];
+    let rig = Rig::new()?;
+    rig.fake.used_before(431);
+    let (ok, screen) = rig.run(&format!("{REGISTER} --last-receipt 431"), &answers)?;
+    assert!(ok && screen.contains("after receipt 431"), "{screen}");
+    let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
+    assert!(ok && screen.contains("Signed receipt 432"), "{screen}");
+    // Now it is too late to skip any.
+    let again = |no| rig.run(&format!("{REGISTER} --last-receipt {no}"), &[PASSPHRASE]);
+    assert!(again("431")?.0);
+    let (ok, screen) = again("500")?;
+    assert!(!ok && screen.contains("already"), "{screen}");
+
+    // FDMS's number counts if it is the higher one.
+    let elsewhere = rig.folder.join("elsewhere");
+    let elsewhere = elsewhere.to_str().ok_or("bad path")?;
+    rig.fdms.reset_activation();
+    let command = format!("{REGISTER} --last-receipt 5");
+    let (ok, screen) = rig.run_in(elsewhere, &command, &answers)?;
+    assert!(ok && screen.contains("after receipt 433"), "{screen}");
+    for bad in ["0", "x"] {
+        assert!(!rig.run(&format!("{REGISTER} --last-receipt {bad}"), &[])?.0);
+    }
     Ok(())
 }
 

@@ -111,7 +111,9 @@ fn a_new_device_registers_and_does_a_whole_day() -> Result {
         );
 
         let connection = rig.connect(&certificate, signer())?;
-        let last = rig.engine.add_device_from_fdms(device_id()?, &connection)?;
+        let last = rig
+            .engine
+            .add_device_from_fdms(device_id()?, &connection, None)?;
         assert_eq!(last, LastNumbers::default());
         let device = rig.engine.device(device_id()?, signer())?;
         device.refresh_config(&connection)?;
@@ -211,7 +213,8 @@ fn a_certificate_is_not_used_for_another_device() -> Result {
 fn only_the_latest_certificate_works() -> Result {
     let rig = Rig::new()?;
     let first = rig.connect(&rig.register()?, signer())?;
-    rig.engine.add_device_from_fdms(device_id()?, &first)?;
+    rig.engine
+        .add_device_from_fdms(device_id()?, &first, None)?;
     let device = rig.engine.device(device_id()?, signer())?;
     let renewed = rig.engine.renew_certificate(&device, &first)?;
     assert_eq!(rig.engine.certificate(device_id()?)?, Some(renewed.clone()));
@@ -265,7 +268,8 @@ fn a_device_with_an_open_day_is_not_taken_over() -> Result {
         body: Some(r#"{"fiscalDayNo":1,"fiscalDayOpened":"2026-12-30T08:00:00"}"#),
     })?;
     assert!(matches!(
-        rig.engine.add_device_from_fdms(device_id()?, &connection),
+        rig.engine
+            .add_device_from_fdms(device_id()?, &connection, None),
         Err(EngineError::DayOpenAtFdms)
     ));
     Ok(())
@@ -341,7 +345,8 @@ fn an_rsa_key_registers_and_connects() -> Result {
         .engine
         .register(&rig.registrar, &KEY.parse()?, signer.as_ref())?;
     let connection = rig.connect(&certificate, signer)?;
-    rig.engine.add_device_from_fdms(device_id()?, &connection)?;
+    rig.engine
+        .add_device_from_fdms(device_id()?, &connection, None)?;
     Ok(())
 }
 

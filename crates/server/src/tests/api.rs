@@ -507,6 +507,41 @@ fn a_refused_receipt_waits_until_someone_sends_it_again() -> Result {
 }
 
 #[test]
+fn a_receipt_that_fdms_marks_red_does_not_go_unnoticed() -> Result {
+    // It expects another key, so it finds every signature wrong.
+    let rig = Rig::with(CONFIG, Some(b"another key".to_vec()))?;
+    rig.fake.used_before(40);
+    let api = Api::start(&rig)?;
+    let device = json!({
+        "deviceId": 321, "serialNo": "SN-1", "modelName": "Server", "modelVersion": "v1",
+        "activationKey": KEY, "taxpayerTin": TIN, "lastReceiptGlobalNo": 40,
+    });
+    let (status, answer) = api.post("/v1/devices", &device)?;
+    assert_eq!(status, 200, "{answer}");
+    let (_, day) = api.post("/v1/devices/321/days", &Value::Null)?;
+    assert_eq!(day["fiscalDayNo"], 1);
+    let status = api.all_sent()?;
+    assert_eq!(status["day"]["faultyReceiptGlobalNos"], json!([]));
+    api.issue("a", &sale("INV-1"))?;
+    let status = api.all_sent()?;
+    assert_eq!(status["day"]["faultyReceiptGlobalNos"], json!([41]));
+    // It is logged just after it is saved.
+    let marked = "receipt 41 of device 321, but marked it Red RCPT020";
+    for _ in 0..100 {
+        if api
+            .log
+            .lock()
+            .map_err(|_| "the log broke")?
+            .contains(marked)
+        {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err("nothing in the log".into())
+}
+
+#[test]
 fn a_failed_close_is_an_error_and_can_be_repeated() -> Result {
     let (rig, api) = ready()?;
     api.post("/v1/devices/321/days", &Value::Null)?;

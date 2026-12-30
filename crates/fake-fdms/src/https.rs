@@ -50,6 +50,8 @@ pub enum Trouble {
     AnswerLost,
     /// The certificate is for some other key.
     WrongKey,
+    /// The server refuses with this status, without doing anything.
+    Refused(u16),
 }
 
 /// One request, as it arrived.
@@ -263,7 +265,7 @@ impl Shared {
                 let request: Renew = serde_json::from_str(&seen.body).map_err(|_| MALFORMED)?;
                 self.issue(&request.certificate_request, trouble)
             }),
-            "GetConfig" if method == "GET" => Some((200, self.device.config.clone())),
+            "GetConfig" if method == "GET" => self.troubled(|_| Ok(self.device.config.clone())),
             _ => self
                 .fdms
                 .handle(path, (method == "POST").then_some(seen.body.as_str())),
@@ -272,8 +274,10 @@ impl Shared {
 
     fn troubled(&self, work: impl FnOnce(Option<Trouble>) -> Answer) -> Option<(u16, String)> {
         let trouble = self.state().trouble.pop_front();
-        if trouble == Some(Trouble::Lost) {
-            return None;
+        match trouble {
+            Some(Trouble::Lost) => return None,
+            Some(Trouble::Refused(status)) => return Some((status, problem(status, ""))),
+            _ => {}
         }
         let answer = finish(work(trouble));
         answer.filter(|_| trouble != Some(Trouble::AnswerLost))

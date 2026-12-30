@@ -4,11 +4,11 @@ use std::error::Error;
 
 use tela_fiscal_engine::core::{
     ApplicableTax, Cents, Currency, FiscalDayNo, LineKind, LinePrices, LocalDate, MoneyType,
-    Payment, ReceiptGlobalNo, ReceiptLine,
+    Payment, ReceiptGlobalNo, ReceiptLine, TaxPercent,
 };
 use tela_fiscal_engine::{
-    Change, Clock, Closing, Connection, Device, EngineError, NewReceipt, NewReceiptKind,
-    ReceiptState, SavedReceipt, Sent, SystemClock,
+    Acknowledgement, Change, Clock, Closing, Connection, Device, EngineError, NewReceipt,
+    NewReceiptKind, ReceiptState, SavedReceipt, Sent, SystemClock,
 };
 
 use crate::commands::explained;
@@ -31,15 +31,16 @@ pub(crate) fn run(
 ) -> Result {
     let config = device.refresh_config(connection).map_err(explained)?;
     let today = SystemClock.now().ok_or(EngineError::NoClock)?.date();
-    let taxes: Vec<_> = config
-        .fiscal
-        .taxes
-        .iter()
-        .filter(|tax| in_force(tax, today))
-        .take(2)
-        .collect();
+    // A taxpayer who isn't registered for VAT can't charge it (RCPT021).
+    let usable = |tax: &&ApplicableTax| {
+        let charges = tax
+            .percent
+            .is_some_and(|percent| percent != TaxPercent::ZERO);
+        in_force(tax, today) && (config.fiscal.vat_payer || !charges)
+    };
+    let taxes: Vec<_> = config.fiscal.taxes.iter().filter(usable).take(2).collect();
     let Some(first) = taxes.first() else {
-        return Err("ZIMRA lists no tax rate that is in force today".into());
+        return Err("ZIMRA lists no tax rate that this taxpayer can use today".into());
     };
     // With one rate, both lines use it.
     let second = taxes.get(1).unwrap_or(first);
@@ -191,15 +192,16 @@ fn report(receipt: &SavedReceipt, person: &mut dyn Person) -> bool {
         person.tell(&format!("ZIMRA accepted receipt {no}."));
         return true;
     }
-    let mut clean = true;
     for problem in receipt.fdms.iter().flat_map(|answer| &answer.problems) {
         person.tell(&format!(
             "ZIMRA has receipt {no}, but marked it {}: {}.",
             problem.color, problem.rule
         ));
-        clean &= problem.color.eq_ignore_ascii_case("yellow");
     }
-    clean
+    !receipt
+        .fdms
+        .as_ref()
+        .is_some_and(Acknowledgement::stops_the_close)
 }
 
 /// Closes the day, and waits until ZIMRA has decided.

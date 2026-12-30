@@ -273,6 +273,8 @@ Validation failures never get a state, because they never get a number.
 - A receipt is marked `sending` before the call, and stays so until FDMS gives a final answer. An outage, a timeout or a refusal that isn't about the receipt doesn't change it, because FDMS may have it.
 - `needs_attention` means that FDMS refused the receipt itself: status 400, or `RCPT02`. Nothing after it is sent, because receipts can't be skipped (§9). Someone has to look at it, and can have the same bytes sent again.
 - **A lost answer to `openDay`** needs care. FDMS doesn't recognise a repeat, and answers `FISC01`. The engine then asks `getStatus` whether the day that is open is this one.
+- **FDMS's code isn't always in `errorCode`.** The earlier client has seen it only inside the message text, so the engine looks there too.
+- **A red or grey receipt is easy to miss**, because FDMS stores it and answers with success. `tela serve` logs it, and the status lists it until the day is closed.
 
 #### Closing a day
 
@@ -288,7 +290,7 @@ A day that was closed by hand in ZIMRA's portal is marked closed here too, as lo
 
 1. Take the device lock.
 2. Check the schema version (section 8.7), then the database, and recompute the chain for the current day.
-3. Before the first message is sent, compare the last global number and day number with `getStatus`. FDMS's numbers are compared with the last ones **sent**, not the last ones issued: a restored backup may already have used the missing numbers again. After a day closed by hand, FDMS can report a lower number than it has, so a lower one proves nothing.
+3. Before the first message is sent, compare the last global number and day number with `getStatus`. FDMS's numbers are compared with the last ones **sent**, not the last ones issued: a restored backup may already have used the missing numbers again. After a day closed by hand, FDMS can report a lower number than it has, so a lower one proves nothing. For the same reason, registering a device that other software used before can be given the last number it issued, and the higher of the two counts.
 4. **FDMS is ahead of the local database:** a backup was probably restored. Block signing and explain how to recover. The block is saved, so it outlasts a restart without a connection. It goes when the numbers agree.
 5. **The local database is ahead:** normal after an outage. Resume the queue.
 
@@ -545,6 +547,7 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 | 16 | If the answer to `issueCertificate` is lost, does the old certificate still work? If not, the device is locked out until its activation is reset | Test environment |
 | 17 | Which TLS versions and ciphers does FDMS offer? Tela needs TLS 1.2 with ECDHE and AES-GCM or ChaCha20, or TLS 1.3, and FDMS must ask for the certificate during the handshake | Test environment |
 | 18 | Is the test environment's own certificate from an authority on Mozilla's list? | Test environment |
+| 19 | How far ahead of FDMS's clock can a receipt be dated? Tela reports the difference, but signs whatever it is | Test environment |
 
 ### Evidence so far
 
@@ -563,8 +566,10 @@ None of this replaces running Tela itself against the test environment. "The ear
 | 9 | Open | The earlier client rounds halves away from zero, once per tax, and FDMS accepted its receipts. The difference FDMS tolerates was not measured | Does the same, and expects line totals to match exactly |
 | 11 | Open | Only the two rules, which contradict each other here | Refuses it, following RCPT025 |
 | 12 | Open | The earlier client requires ten digits. ZIMRA's sample invoices print eight, nine and ten | Requires ten |
+| 15 | Open | The product built on the earlier client signs them again in the next day, under the same global numbers. Tela never signs a saved receipt twice, so it doesn't | Leaves them in the queue |
 | 17 | Likely fine | The earlier client connects with Go's TLS, which also refuses to be asked for a certificate after the handshake. Go accepts some older ciphers that Tela doesn't | Offers TLS 1.2 and 1.3 |
 | 18 | Likely yes | The earlier client connects with the system's list of authorities and no extra one | Uses Mozilla's list |
+| 19 | Open | The product built on the earlier client refuses to sign when its clock is more than five minutes ahead. That limit is its own choice, not ZIMRA's | Warns in `tela status` and gives the difference in the API |
 
 Settle 1 and 2 first. A wrong answer to either means rejected receipts or days that won't close.
 

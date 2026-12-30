@@ -112,6 +112,7 @@ struct NewDevice {
     model_version: String,
     activation_key: Zeroized,
     taxpayer_tin: Option<String>,
+    last_receipt_global_no: Option<u32>,
 }
 
 /// Text that is wiped from memory after use.
@@ -323,6 +324,8 @@ impl Service {
             model: DeviceModel::new(&new.model_name, &new.model_version)?,
         };
         let activation: ActivationKey = new.activation_key.0.parse()?;
+        let last_used = new.last_receipt_global_no;
+        let last_used = last_used.map(ReceiptGlobalNo::new).transpose()?;
         let id = registration.device;
 
         let _alone = self
@@ -345,7 +348,7 @@ impl Service {
                 Arc::clone(&signer),
             )?;
             if setup::still_accepted(&connection, id)? {
-                return self.finish(&saved, certificate, signer);
+                return self.finish(&saved, certificate, signer, last_used);
             }
         }
 
@@ -366,7 +369,7 @@ impl Service {
         let certificate = self
             .engine
             .register(&registrar, &activation, signer.as_ref())?;
-        self.finish(&registration, certificate, signer)
+        self.finish(&registration, certificate, signer, last_used)
     }
 
     fn finish(
@@ -374,6 +377,7 @@ impl Service {
         registration: &Registration,
         certificate: tela_fiscal_engine::DeviceCertificate,
         signer: Arc<dyn Signer>,
+        last_used: Option<ReceiptGlobalNo>,
     ) -> Result<Value> {
         let (ready, _) = setup::finish(
             &self.engine,
@@ -381,12 +385,35 @@ impl Service {
             registration,
             certificate,
             signer,
+            last_used,
         )?;
         ready.device.refresh_config(&ready.connection)?;
         let id = ready.device.id();
         self.run(ready)?;
         self.log(&format!("Device {id} is registered."));
         self.device(id).ok_or(Code::DeviceNotFound)?.status()
+    }
+
+    /// Tells the operator what FDMS found wrong with a receipt. Nothing else
+    /// would, until the day doesn't close.
+    fn log_marks(&self, id: DeviceId, receipt: &SavedReceipt) {
+        let Some(answer) = receipt.fdms.as_ref().filter(|it| !it.problems.is_empty()) else {
+            return;
+        };
+        let marks = answer.problems.iter();
+        let marks: Vec<_> = marks
+            .map(|it| format!("{} {}", it.color, it.rule))
+            .collect();
+        self.log(&format!(
+            "FDMS has receipt {} of device {id}, but marked it {}.{}",
+            receipt.global_no,
+            marks.join(", "),
+            if answer.stops_the_close() {
+                " It keeps the day from closing, so the day has to be closed in ZIMRA's portal."
+            } else {
+                ""
+            }
+        ));
     }
 
     /// Sends a device's queue, for as long as the process runs.
@@ -396,7 +423,10 @@ impl Service {
         loop {
             let problem = match running.ready.device.send_next(&running.ready.connection) {
                 Ok(Sent::Nothing) => None,
-                Ok(_) => {
+                Ok(sent) => {
+                    if let Sent::Receipt(receipt) = sent {
+                        self.log_marks(id, &receipt);
+                    }
                     pause = FIRST_PAUSE;
                     continue;
                 }
@@ -546,6 +576,7 @@ impl Running {
                 "state": day.state.as_str(),
                 "openedAt": day.opened_at.to_string(),
                 "maxHours": day.max_hours,
+                "faultyReceiptGlobalNos": day.faulty.iter().map(|no| no.get()).collect::<Vec<_>>(),
             })
         });
         add("", "day", day);

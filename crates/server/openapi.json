@@ -465,6 +465,12 @@
           "taxpayerTin": {
             "type": "string",
             "description": "The TIN of the taxpayer that the device belongs to. Leave it out the first time: the error then says who that is, and the key isn't used up. Show it to a person, and send their TIN here once they agree."
+          },
+          "lastReceiptGlobalNo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Only if other software used the device before: the last global number it issued. FDMS can report too low a number after a day was closed by hand, and Tela would then use numbers twice. The higher of the two counts."
           }
         }
       },
@@ -499,7 +505,8 @@
               "fiscalDayNo",
               "state",
               "openedAt",
-              "maxHours"
+              "maxHours",
+              "faultyReceiptGlobalNos"
             ],
             "properties": {
               "fiscalDayNo": {
@@ -527,6 +534,15 @@
                 "type": "integer",
                 "format": "int32",
                 "description": "The most hours it may stay open. After that it takes no receipts, so close it in time."
+              },
+              "faultyReceiptGlobalNos": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 1
+                },
+                "description": "Receipts of this day that FDMS has but marked red or grey. If there are any, FDMS won't close the day, and someone has to close it in ZIMRA's portal. Show this to a person. Empty once the day is closed."
               }
             }
           },
