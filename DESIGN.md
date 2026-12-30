@@ -48,7 +48,7 @@ tela-fiscal/
     core/       tela-fiscal-core     pure logic, no network, disk or clock
     engine/     tela-fiscal-engine   storage, queue, FDMS client, recovery
     server/     tela-fiscal          HTTP API and command line
-    ffi/        tela-fiscal-ffi      Kotlin and Swift bindings (later)
+    ffi/        tela-fiscal-ffi      Android check; Kotlin and Swift bindings (later)
     fake-fdms/                       fake FDMS server for tests
   vectors/                           test data, readable from any language
   DESIGN.md  AGENTS.md  SECURITY.md  CONTRIBUTING.md  LICENSE
@@ -71,7 +71,7 @@ The command is `tela`. The same program is also installed as `tela-fiscal`; use 
 | Decimals | `rust_decimal` |
 | Hashing and P-256 | `sha2`, `md-5`, `p256` |
 | CSR and certificates | **Used:** `x509-cert` |
-| Mobile bindings | `uniffi` |
+| Mobile bindings | `uniffi`. The Android check has one function, so it uses `jni` alone. Choose in milestone 6 |
 | Randomised tests | `proptest` |
 
 ## 4. Core types
@@ -495,7 +495,7 @@ Property that must always hold: **after any crash, timeout or retry, there are n
 ## 12. Milestones
 
 1. **Core.** Both clean vectors pass, along with QR and counter tests.
-2. **Android check.** Sign one receipt on a phone in airplane mode; the hash matches desktop. This proves the mobile route early.
+2. **Android check.** Sign one receipt on a phone in airplane mode; the hash matches desktop. This proves the mobile route early. The app for it is in `crates/ffi/android-check`.
 3. **Test environment.** Register, open, submit an invoice and a credit note, close cleanly. Settles most OPEN items and gives new vectors.
 4. **Service.** API, SQLite storage, queue, recovery, fake FDMS, crash tests.
 5. **`v0.1` public release.** Test environment only, clearly labelled.

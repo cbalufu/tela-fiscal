@@ -42,6 +42,8 @@ cargo run -p tela-fiscal -- test-day --device 123
 
 `test-day` opens a day, issues an invoice and a credit note, and closes the day. The command asks for the activation key without showing it. Never put the key in the command itself.
 
+`crates/ffi` has a small Android app that signs a made-up receipt without a connection and compares its hash with a computer's. [Its README](crates/ffi/android-check/README.md) says how to run it.
+
 [DESIGN.md](DESIGN.md) has the full plan and the open questions. [`vectors/`](vectors/README.md) has test data that any language can use, including which of ZIMRA's published samples are wrong and why.
 
 ## Build and test

@@ -1,0 +1,34 @@
+[package]
+name = "tela-fiscal-ffi"
+version = "0.0.0"
+description = "Tela for Android. So far, only a check that a phone signs the same receipt as a computer."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+# The workspace's lints, except that exporting a function to Java is `unsafe`
+# in Rust. `lib.rs` allows it in `android.rs` only.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+float_arithmetic = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+arithmetic_side_effects = "deny"
+
+[dependencies]
+base64 = "0.23.1"
+jni = "0.22.5"
+tela-fiscal-engine = { path = "../engine" }
+
+[dev-dependencies]
+sha2 = "0.11.3"
