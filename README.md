@@ -37,9 +37,10 @@ It also has the connection to FDMS: registering a device, its certificate and re
 ```
 cargo run -p tela-fiscal -- register --device 123 --serial SN-1 --model-name Server --model-version v1
 cargo run -p tela-fiscal -- status --device 123
+cargo run -p tela-fiscal -- test-day --device 123
 ```
 
-It asks for the activation key without showing it. Never put the key in the command itself.
+`test-day` opens a day, issues an invoice and a credit note, and closes the day. The command asks for the activation key without showing it. Never put the key in the command itself.
 
 [DESIGN.md](DESIGN.md) has the full plan and the open questions. [`vectors/`](vectors/README.md) has test data that any language can use, including which of ZIMRA's published samples are wrong and why.
 

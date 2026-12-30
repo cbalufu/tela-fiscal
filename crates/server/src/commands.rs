@@ -4,7 +4,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tela_fiscal_engine::core::{DeviceId, Signer};
+use tela_fiscal_engine::core::{Currency, DeviceId, Signer};
 use tela_fiscal_engine::{
     ActivationKey, Connection, Device, DeviceCertificate, DeviceModel, Engine, EngineError,
     Environment, Fdms, FdmsDay, FdmsRequest, Registrar, Registration, Server, SoftwareKey,
@@ -22,6 +22,9 @@ Tela, for ZIMRA's TEST system only. Not affiliated with or endorsed by ZIMRA.
       Registers a device. Asks for the activation key without showing it.
   tela status --device <number>
       Asks ZIMRA where the device stands.
+  tela test-day --device <number>
+      Opens a day, issues an invoice and a credit note, and closes the day. Add
+      --second-currency <code> to do the same in another currency too.
   tela renew --device <number>
       Renews the device certificate.
 
@@ -54,6 +57,11 @@ pub(crate) fn run(
         ),
         "status" => status(
             &Options::read(options, &["device", "folder"])?,
+            person,
+            server,
+        ),
+        "test-day" => test_day(
+            &Options::read(options, &["device", "second-currency", "folder"])?,
             person,
             server,
         ),
@@ -248,6 +256,27 @@ fn status(
     show(&device, &connection, &certificate, person)
 }
 
+fn test_day(
+    options: &Options<'_>,
+    person: &mut dyn Person,
+    server: &dyn Fn(Environment) -> Server,
+) -> Result {
+    let mut currencies: Vec<Currency> = vec!["USD".parse()?];
+    if let Some(code) = options.get("second-currency") {
+        let second = code.parse()?;
+        if currencies.contains(&second) {
+            return Err("the first currency is USD already; choose another".into());
+        }
+        currencies.push(second);
+    }
+    let (engine, device, _, connection) = open(options, person, server)?;
+    let registration = engine.registration(device.id())?;
+    if registration.is_none_or(|it| it.environment != Environment::Test) {
+        return Err("this only runs on a device of ZIMRA's test system".into());
+    }
+    crate::test_day::run(&device, &connection, &currencies, person)
+}
+
 fn renew(
     options: &Options<'_>,
     person: &mut dyn Person,
@@ -381,7 +410,7 @@ fn make_private(folder: &Path) -> Result {
 }
 
 /// Adds what FDMS's short answers usually mean.
-fn explained(error: EngineError) -> Box<dyn Error> {
+pub(crate) fn explained(error: EngineError) -> Box<dyn Error> {
     let EngineError::FdmsRefused { status, code, .. } = &error else {
         return error.into();
     };

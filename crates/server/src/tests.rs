@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use fake_fdms::FakeFdms;
 use fake_fdms::https::{Device, HttpsFdms, TLS12, TLS13, Trouble};
+use fake_fdms::{FakeFdms, Fault};
 use tela_fiscal_engine::Server;
 use tela_fiscal_engine::core::DeviceId;
 use zeroize::Zeroizing;
@@ -23,7 +23,11 @@ const PASSPHRASE: &str = "correct horse battery";
 const CONFIG: &str = r#"{
     "taxPayerTIN": "1234567890", "vatNumber": "123456789", "deviceOperatingMode": "Online",
     "taxPayerDayMaxHrs": 24, "qrUrl": "https://example.com", "certificateValidTill": "2036-06-30",
-    "applicableTaxes": [{"taxID": 3, "taxPercent": 15.5, "validFrom": "2023-01-01T00:00:00"}]
+    "applicableTaxes": [
+        {"taxID": 1, "taxPercent": 14.5, "validFrom": "2023-01-01", "validTill": "2023-12-31"},
+        {"taxID": 2, "taxPercent": 0, "validFrom": "2023-01-01"},
+        {"taxID": 3, "taxPercent": 15.5, "validFrom": "2023-01-01T00:00:00"}
+    ]
 }"#;
 
 /// Answers questions in order, and remembers what was on the screen.
@@ -42,6 +46,8 @@ impl Person for Typist {
         self.ask(question).map(Zeroizing::new)
     }
 
+    fn wait(&mut self, _: u64) {}
+
     fn ask(&mut self, question: &str) -> io::Result<String> {
         self.screen.push_str(question);
         self.answers
@@ -51,6 +57,7 @@ impl Person for Typist {
 }
 
 struct Rig {
+    fake: Arc<FakeFdms>,
     fdms: HttpsFdms,
     folder: PathBuf,
 }
@@ -74,7 +81,8 @@ impl Rig {
         };
         let fake = Arc::new(FakeFdms::new(id, None));
         Ok(Self {
-            fdms: HttpsFdms::start(fake, device, &[&TLS13, &TLS12])?,
+            fdms: HttpsFdms::start(Arc::clone(&fake), device, &[&TLS13, &TLS12])?,
+            fake,
             folder: std::env::temp_dir().join(format!("tela-cli-{}-{no}", std::process::id())),
         })
     }
@@ -151,6 +159,35 @@ fn a_device_registered_elsewhere_since_can_be_registered_again() -> Result {
     rig.fdms.reset_activation();
     let (ok, screen) = rig.run(REGISTER, &[PASSPHRASE, KEY, "yes"])?;
     assert!(ok, "{screen}");
+    Ok(())
+}
+
+#[test]
+fn a_whole_test_day_runs_and_can_run_again() -> Result {
+    let rig = Rig::new()?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
+    assert!(ok && screen.contains("closed day 1"), "{screen}");
+    assert_eq!(rig.fake.receipts().len(), 2);
+    let two = "test-day --device 321 --second-currency ZWG";
+    let (ok, screen) = rig.run(two, &[PASSPHRASE])?;
+    assert!(ok && screen.contains("closed day 2"), "{screen}");
+    assert_eq!(rig.fake.receipts().len(), 6);
+    Ok(())
+}
+
+#[test]
+fn an_interrupted_test_day_carries_on_without_repeating_a_receipt() -> Result {
+    let rig = Rig::new()?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    // The compare, the opening, the status and the invoice get through.
+    rig.fake.fail_after(4, Fault::Refused(503, ""));
+    let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
+    assert!(!ok && screen.contains("503"), "{screen}");
+    rig.fake.fail_after(3, Fault::AnswerLost);
+    let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
+    assert!(ok && screen.contains("Carrying on"), "{screen}");
+    assert_eq!(rig.fake.receipts().len(), 2);
     Ok(())
 }
 
