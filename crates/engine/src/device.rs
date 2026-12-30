@@ -51,6 +51,16 @@ pub struct Standing {
     pub blocked: Option<String>,
 }
 
+/// The config that receipts are checked against now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigInUse {
+    /// The unclosed day that it was fixed for. `None` if there is no such day:
+    /// it is then the last one saved, and the next day may get a newer one.
+    pub day_no: Option<FiscalDayNo>,
+    /// What it says.
+    pub config: DeviceConfig,
+}
+
 /// The latest fiscal day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandingDay {
@@ -146,6 +156,23 @@ impl Device {
             body: None,
         };
         self.save_config(&fdms::call(fdms, &request)??)
+    }
+
+    /// The config that the next receipt is checked against, without asking FDMS.
+    /// A day keeps the one it was opened with (§9), even if a newer one is saved.
+    pub fn config_in_use(&self) -> Result<ConfigInUse, EngineError> {
+        self.transact(|tx| {
+            let day = tx.latest_day(self.id)?;
+            let day = day.filter(|day| day.state != DayState::Closed);
+            let config = match &day {
+                Some(day) => tx.config(self.id, day.config_id)?,
+                None => tx.latest_config(self.id)?.ok_or(EngineError::NoConfig)?,
+            };
+            Ok(ConfigInUse {
+                day_no: day.map(|day| day.day_no),
+                config: DeviceConfig::from_response(&config.response)?,
+            })
+        })
     }
 
     /// Asks FDMS where the device stands. Changes nothing.

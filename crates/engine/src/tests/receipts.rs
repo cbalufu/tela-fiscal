@@ -277,6 +277,76 @@ fn config_changes_that_matter_stop_receipts() -> Result {
 }
 
 #[test]
+fn a_day_keeps_the_config_it_was_opened_with() -> Result {
+    let folder = Folder::new()?;
+    let (_engine, device) = open(&folder.database(), &TestClock::new())?;
+    let in_use = device.config_in_use()?;
+    assert_eq!(in_use.day_no, None);
+    let names: Vec<_> = in_use.config.taxes.iter().map(|it| &it.name).collect();
+    assert_eq!(
+        names,
+        ["Exempt", "Zero", "VAT"]
+            .map(|it| Some(it.to_owned()))
+            .each_ref()
+    );
+    device.open_day()?;
+
+    // New rates and a new address arrive while the day is open.
+    let newer = CONFIG.replace("15.5", "16").replace("First", "Second");
+    device.save_config(&newer)?;
+    let in_use = device.config_in_use()?;
+    assert_eq!(in_use.day_no, Some(FiscalDayNo::FIRST));
+    assert_eq!(in_use.config, DeviceConfig::from_response(CONFIG)?);
+    // The rate it reports is the one that a receipt gets.
+    let receipt = device.submit(&key_of("a")?, &sale("INV-1")?)?;
+    let used = receipt.taxes.lines().first().ok_or("no tax")?;
+    let listed = in_use
+        .config
+        .taxes
+        .iter()
+        .find(|it| it.tax.id == used.tax_id);
+    assert_eq!(listed.map(|it| it.tax.percent), Some(used.tax_percent));
+
+    column(
+        &folder.database(),
+        "UPDATE fiscal_days SET state = 'closed'",
+    )?;
+    let in_use = device.config_in_use()?;
+    assert_eq!(in_use.day_no, None);
+    assert_eq!(in_use.config, DeviceConfig::from_response(&newer)?);
+    Ok(())
+}
+
+#[test]
+fn details_for_printing_never_stop_a_config() -> Result {
+    let odd = CONFIG
+        .replace(
+            r#""taxPayerName": "Example Traders""#,
+            r#""taxPayerName": 7"#,
+        )
+        .replace(r#""deviceBranchName": "Example Traders","#, "")
+        .replace(r#""street": "First""#, r#""street": " ""#)
+        .replace(r#""taxName": "VAT""#, r#""taxName": null"#)
+        .replace(
+            r#""deviceSerialNo""#,
+            r#""deviceBranchContacts": null, "deviceSerialNo""#,
+        );
+    let config = DeviceConfig::from_response(&odd)?;
+    let seller = &config.seller;
+    assert_eq!((&seller.name, &seller.branch_name), (&None, &None));
+    assert_eq!((&seller.address.street, &seller.phone_no), (&None, &None));
+    assert_eq!(seller.address.city.as_deref(), Some("Harare"));
+    assert_eq!(config.taxes.last().map(|it| it.name.clone()), Some(None));
+    assert_eq!(config.fiscal, DeviceConfig::from_response(CONFIG)?.fiscal);
+    let odd = CONFIG.replace(
+        r#"{"province": "Harare", "street": "First", "houseNo": "1", "city": "Harare"}"#,
+        "[]",
+    );
+    assert_eq!(DeviceConfig::from_response(&odd)?.seller.address.city, None);
+    Ok(())
+}
+
+#[test]
 fn numbering_continues_from_an_earlier_system() -> Result {
     let folder = Folder::new()?;
     let engine = Engine::open_with_clock(folder.database(), TestClock::new())?;
