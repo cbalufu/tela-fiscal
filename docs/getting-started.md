@@ -66,7 +66,7 @@ Last, you choose a passphrase that protects the signing key. Keep it safe: witho
 ./tela test-day --device 321
 ```
 
-This opens a fiscal day, issues an invoice and a credit note, and closes the day. It ends with `The whole test day worked`. If it stops halfway, run it again: it carries on with the same day.
+This opens a fiscal day, issues two invoices and a credit note, and closes the day. It ends with `The whole test day worked`. If it stops halfway, run it again: it carries on with the same day.
 
 ## 5. Connect your software
 

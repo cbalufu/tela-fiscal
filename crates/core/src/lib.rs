@@ -17,7 +17,7 @@ pub mod receipt;
 pub mod signature;
 pub mod types;
 
-pub use amounts::{Price, Quantity};
+pub use amounts::{Price, Quantity, tax_on};
 pub use check::{
     Adjustment, ApplicableTax, Buyer, CheckedReceipt, FiscalConfig, LineKind, LinePrices, OpenDay,
     Original, Problem, Problems, ReceiptDraft, ReceiptKind, ReceiptLine,

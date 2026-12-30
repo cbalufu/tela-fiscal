@@ -3,8 +3,8 @@
 use std::error::Error;
 
 use tela_fiscal_engine::core::{
-    ApplicableTax, Cents, Currency, FiscalDayNo, LineKind, LinePrices, LocalDate, MoneyType,
-    Payment, ReceiptGlobalNo, ReceiptLine, TaxPercent,
+    ApplicableTax, Cents, Currency, FiscalConfig, FiscalDayNo, InvoiceNo, LineKind, LinePrices,
+    LocalDate, MoneyType, Payment, ReceiptGlobalNo, ReceiptLine, TaxPercent, tax_on,
 };
 use tela_fiscal_engine::{
     Acknowledgement, Change, Clock, Closing, Connection, Device, EngineError, NewReceipt,
@@ -20,7 +20,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 const TRIES: u32 = 40;
 const SECONDS_BETWEEN: u64 = 3;
 
-/// Opens a day, issues an invoice and a credit note in each currency, and
+/// Opens a day, issues two invoices and a credit note in each currency, and
 /// closes it. Running it again after a failure carries on with the same day:
 /// the receipts have fixed keys, so none is issued twice.
 pub(crate) fn run(
@@ -31,19 +31,9 @@ pub(crate) fn run(
 ) -> Result {
     let config = device.refresh_config(connection).map_err(explained)?;
     let today = SystemClock.now().ok_or(EngineError::NoClock)?.date();
-    // A taxpayer who isn't registered for VAT can't charge it (RCPT021).
-    let usable = |tax: &&ApplicableTax| {
-        let charges = tax
-            .percent
-            .is_some_and(|percent| percent != TaxPercent::ZERO);
-        in_force(tax, today) && (config.fiscal.vat_payer || !charges)
-    };
-    let taxes: Vec<_> = config.fiscal.taxes.iter().filter(usable).take(2).collect();
-    let Some(first) = taxes.first() else {
-        return Err("ZIMRA lists no tax rate that this taxpayer can use today".into());
-    };
-    // With one rate, both lines use it.
-    let second = taxes.get(1).unwrap_or(first);
+    let [charged, other] = choose(&config.fiscal, today)
+        .ok_or("ZIMRA lists no tax rate that this taxpayer can use today")?;
+    person.tell(&format!("Using {} and {}.", named(&charged), named(&other)));
 
     device.check_clock(connection);
     match device.open_day() {
@@ -56,11 +46,14 @@ pub(crate) fn run(
     let day = status.last_day_no.ok_or("ZIMRA doesn't name the day")?;
 
     for &currency in currencies {
-        let sale = invoice(device, day, currency, first, second)?;
+        let no = |kind| invoice_no(device, day, currency, kind).parse();
+        let sale = invoice(no("INV")?, currency, &charged, &other)?;
         let sold = issue(device, &sale, person)?;
+        let back = credit(no("CN")?, currency, &charged, sold.global_no)?;
+        issue(device, &back, person)?;
         issue(
             device,
-            &credit(device, day, currency, second, sold.global_no)?,
+            &without_tax(no("NET")?, currency, &charged)?,
             person,
         )?;
     }
@@ -79,8 +72,30 @@ pub(crate) fn run(
     Ok(())
 }
 
+/// The highest rate, and another tax that charges nothing if there is one. A day
+/// without any tax to pay would prove little. With one tax, both are the same.
+fn choose(config: &FiscalConfig, today: LocalDate) -> Option<[ApplicableTax; 2]> {
+    let rate = |tax: &ApplicableTax| tax.percent.unwrap_or(TaxPercent::ZERO);
+    // A taxpayer who isn't registered for VAT can't charge it (RCPT021).
+    let usable = |tax: &&ApplicableTax| {
+        in_force(tax, today) && (config.vat_payer || rate(tax) == TaxPercent::ZERO)
+    };
+    let usable = || config.taxes.iter().filter(usable);
+    let charged = *usable().max_by_key(|tax| rate(tax))?;
+    let other = usable().filter(|tax| tax.id != charged.id);
+    let other = other.min_by_key(|tax| rate(tax));
+    Some([charged, other.copied().unwrap_or(charged)])
+}
+
 fn in_force(tax: &ApplicableTax, today: LocalDate) -> bool {
     tax.valid_from <= today && tax.valid_till.is_none_or(|till| today <= till)
+}
+
+fn named(tax: &ApplicableTax) -> String {
+    match tax.percent {
+        Some(percent) => format!("tax {} ({percent}%)", tax.id),
+        None => format!("tax {} (exempt)", tax.id),
+    }
 }
 
 fn invoice_no(device: &Device, day: FiscalDayNo, currency: Currency, kind: &str) -> String {
@@ -88,29 +103,29 @@ fn invoice_no(device: &Device, day: FiscalDayNo, currency: Currency, kind: &str)
     format!("TELA-{}-{day}-{}-{kind}", device.id(), currency.as_str())
 }
 
-/// Two lines, two rates where there are two, and two ways of paying.
+/// Two taxes and two ways of paying. At 15.5%, tax on the sum of the first two
+/// lines is 1.04, but 1.05 if each line is rounded by itself.
 fn invoice(
-    device: &Device,
-    day: FiscalDayNo,
+    invoice_no: InvoiceNo,
     currency: Currency,
-    first: &ApplicableTax,
-    second: &ApplicableTax,
+    charged: &ApplicableTax,
+    other: &ApplicableTax,
 ) -> Result<NewReceipt> {
     Ok(NewReceipt {
         kind: NewReceiptKind::FiscalInvoice,
-        invoice_no: invoice_no(device, day, currency, "INV").parse()?,
+        invoice_no,
         currency,
         prices: LinePrices::TaxInclusive,
-        lines: vec![line(first, 1000)?, line(second, 555)?],
-        payments: vec![paid(MoneyType::Cash, 1000), paid(MoneyType::Card, 555)],
+        lines: vec![line(charged, 333)?, line(charged, 444)?, line(other, 555)?],
+        payments: vec![paid(MoneyType::Cash, 1000), paid(MoneyType::Card, 332)],
         buyer: None,
     })
 }
 
-/// Takes back the second line.
+/// Takes back the second line. Cash and card both keep something, so that both
+/// are in the day's totals.
 fn credit(
-    device: &Device,
-    day: FiscalDayNo,
+    invoice_no: InvoiceNo,
     currency: Currency,
     tax: &ApplicableTax,
     original: ReceiptGlobalNo,
@@ -120,11 +135,34 @@ fn credit(
             original,
             notes: "Test of a return".to_owned(),
         }),
-        invoice_no: invoice_no(device, day, currency, "CN").parse()?,
+        invoice_no,
         currency,
         prices: LinePrices::TaxInclusive,
-        lines: vec![line(tax, -555)?],
-        payments: vec![paid(MoneyType::Card, -555)],
+        lines: vec![line(tax, -444)?],
+        payments: vec![paid(MoneyType::Cash, -444)],
+        buyer: None,
+    })
+}
+
+/// A price without tax. At 15.5%, the tax is 46.5 cents, which has to round up.
+fn without_tax(
+    invoice_no: InvoiceNo,
+    currency: Currency,
+    tax: &ApplicableTax,
+) -> Result<NewReceipt> {
+    const PRICE: i64 = 300;
+    let added = tax_on(Cents::new(PRICE), tax.percent.unwrap_or(TaxPercent::ZERO));
+    let total = added.and_then(|added| added.checked_add(Cents::new(PRICE)));
+    Ok(NewReceipt {
+        kind: NewReceiptKind::FiscalInvoice,
+        invoice_no,
+        currency,
+        prices: LinePrices::TaxExclusive,
+        lines: vec![line(tax, PRICE)?],
+        payments: vec![Payment {
+            money_type: MoneyType::Card,
+            amount: total.ok_or("the tax is too large")?,
+        }],
         buyer: None,
     })
 }
@@ -153,8 +191,10 @@ const fn paid(money_type: MoneyType, cents: i64) -> Payment {
 
 fn issue(device: &Device, receipt: &NewReceipt, person: &mut dyn Person) -> Result<SavedReceipt> {
     let saved = device.submit(&receipt.invoice_no.as_str().parse()?, receipt)?;
+    let taxes = saved.taxes.lines().iter().map(|tax| tax.tax_amount);
+    let tax = Cents::checked_sum(taxes).ok_or("the tax is too large")?;
     person.tell(&format!(
-        "Signed receipt {} for {} {}.\n  {}",
+        "Signed receipt {} for {} {}, with {tax} tax.\n  {}",
         saved.global_no,
         saved.currency.as_str(),
         saved.total,
