@@ -9,6 +9,7 @@ Read [DESIGN.md](DESIGN.md) first. Section 2 lists the rules that must never bre
 - **Findings from the maintainer's earlier work** go in without device numbers, serials, taxpayer details, receipts or keys.
 - `core` stays free of network, disk, clock, `unsafe` and floating point.
 - Check values when they are built, and give each its own type. See `crates/core/src/types.rs`.
+- **Keep dependencies few.** Say in the pull request why a new one is needed. SQL is written by hand: no ORM, query builder or migration library, and values always go in as bound parameters.
 - Never put private keys, activation keys, API tokens or buyer details in code, logs, errors or tests.
 
 Before pushing:
