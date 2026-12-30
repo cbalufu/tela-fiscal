@@ -3,6 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/engine", "crates/fake-fdms", "crates/ffi", "crates/server"]
 
 [workspace.package]
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -23,3 +24,7 @@ arithmetic_side_effects = "deny"
 # Making an RSA key takes many seconds without this, and the tests make one.
 [profile.dev.package."*"]
 opt-level = 2
+
+# What people download. Panics still name the file and line.
+[profile.release]
+strip = true

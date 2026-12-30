@@ -1,6 +1,6 @@
 [package]
 name = "tela-fiscal-core"
-version = "0.0.0"
+version.workspace = true
 description = "Signing rules for Zimbabwe's FDMS: receipt and fiscal day hashes, counters, signatures and QR data. No network, disk or clock."
 edition.workspace = true
 rust-version.workspace = true

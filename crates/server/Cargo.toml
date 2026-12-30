@@ -1,6 +1,6 @@
 [package]
 name = "tela-fiscal"
-version = "0.0.0"
+version.workspace = true
 description = "Tela's command line and local HTTP API, for ZIMRA's test system only so far."
 edition.workspace = true
 rust-version.workspace = true
