@@ -16,7 +16,7 @@ Report security problems [privately](SECURITY.md), not in an issue.
 3. **Mistakes in the signing rules**, with the section of ZIMRA's spec that shows the problem.
 4. **Tests and clearer docs** for what is already built.
 
-The engine and the HTTP API are built. The engine has run two whole days on ZIMRA's test system. The API has only been tested against a fake FDMS. Databases other than SQLite are planned but not started. Open an issue if you want to work on one. Work follows the milestones in section 12 of the design.
+The engine and the HTTP API are built. The engine has run three whole days on ZIMRA's test system. The API has only been tested against a fake FDMS. Databases other than SQLite are planned but not started. Open an issue if you want to work on one. Work follows the milestones in section 12 of the design.
 
 ## Pull requests
 

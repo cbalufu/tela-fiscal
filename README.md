@@ -4,9 +4,9 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 
 *Tela* means "to pay tax" in Tonga.
 
-> **Not ready for use, and for ZIMRA's test system only.** On 30 December 2026, Tela ran its first two whole days there: it registered a device, and FDMS accepted its invoices and credit notes and closed both days. None of them had tax above 0% yet. The rest has only been tested against a fake FDMS. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
+> **Not ready for use, and for ZIMRA's test system only.** On 30 December 2026, Tela ran its first three whole days there: it registered a device, and FDMS accepted its invoices and credit notes, with tax at 15.5% and in two currencies, and closed each day. The rest has only been tested against a fake FDMS. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
 
-**[Getting started](docs/getting-started.md)** goes from the download to a first test receipt. The first downloads come with `v0.1`, after a test day with tax above 0%. Until then, build it as below.
+**[Getting started](docs/getting-started.md)** goes from the download to a first test receipt. The first downloads come with `v0.1`. Until then, build it as below.
 
 ## What works today
 
