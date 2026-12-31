@@ -41,7 +41,9 @@ On Windows, the files have the permissions of their folder, so keep `tela-data` 
 
 ## Tested against ZIMRA
 
-**`v0.1.1` itself hasn't been used with ZIMRA's system yet.** Its fixes were tested against a fake FDMS. The code that adds up a day's totals was also rearranged, to prove that it is right, and gives the same totals in every test.
+On 31 December 2026, `v0.1.1` ran a whole fiscal day on ZIMRA's test system. ZIMRA accepted all six receipts without errors, and closed the day automatically. The day had USD and ZWG, 15.5% and exempt tax, and cash and card. It carried on in the `tela-data` folder of the earlier version, without registering again.
+
+That was with the command line on Linux, built from the same source as these downloads. **The downloads themselves haven't been used with ZIMRA**, and that day didn't need any of the seven fixes, which were tested against a fake FDMS.
 
 On 30 December 2026, the code that became `v0.1.0` registered a device on ZIMRA's test system and ran three whole fiscal days there. That was with the command line on Linux, built from the source. ZIMRA accepted all twelve receipts without errors, and closed each day automatically. Its website shows all twelve as valid when their QR links are opened.
 

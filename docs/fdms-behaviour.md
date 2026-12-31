@@ -8,15 +8,18 @@ What is said about signing texts relies on FDMS checking the signatures, as §8.
 
 ## The runs
 
-All on ZIMRA's test system on 30 December 2026, with `tela test-day` on Linux. The device was in online mode and signed with a P-256 key. Other software had used it before.
+All on ZIMRA's test system, with `tela test-day` on Linux. Days 1 to 3 were on 30 December 2026, and day 4 on 31 December. The device was in online mode and signed with a P-256 key. Other software had used it before.
 
 | Run | Currencies | Taxes | Paid by | Receipts |
 |---|---|---|---|---|
 | Day 1 | USD | Exempt and 0% | Cash and card, but the card total came to zero | 2 |
 | Day 2 | USD and ZWG | Exempt and 0% | The same | 4 |
 | Day 3 | USD and ZWG | Exempt and 15.5% | Cash and card, both with a total left | 6 |
+| Day 4 | USD and ZWG | Exempt and 15.5% | The same as day 3 | 6 |
 
-FDMS accepted all 12 receipts without validation errors, and closed each day without anyone using ZIMRA's portal.
+FDMS accepted all 18 receipts without validation errors, and closed each day without anyone using ZIMRA's portal.
+
+Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that the earlier version had used. So it shows that the update carries on correctly. It shows nothing new about FDMS.
 
 ## Proven
 
@@ -40,15 +43,15 @@ FDMS accepted all 12 receipts without validation errors, and closed each day wit
 | R2 | ECDSA signatures sent as DER | All days | Whether raw signatures are refused | `an_ecdsa_signature_covers_the_signing_string_hashed_once` |
 | R3 | no previous hash in the first receipt of a day, even when the device has issued receipts before | All days | | `first_receipt_of_a_day_signs_no_previous_hash` |
 | R4 | the previous receipt's hash in every later receipt of the day | All days | | The same |
-| R5 | an empty percentage for exempt, `0.00` for 0% and `15.50` for 15.5% in the signing text | Exempt on all days, 0% on days 1 and 2, 15.5% on day 3 | | `exempt_and_zero_rated_sign_differently`, `percentages_always_have_two_decimals` |
+| R5 | an empty percentage for exempt, `0.00` for 0% and `15.50` for 15.5% in the signing text | Exempt on all days, 0% on days 1 and 2, 15.5% on days 3 and 4 | | `exempt_and_zero_rated_sign_differently`, `percentages_always_have_two_decimals` |
 | R6 | receipt numbers that carry on from other software, and from one day to the next, while the day's own counter restarts at 1 | All days | | `a_device_from_other_software_carries_on_from_its_last_day`, `receipts_are_numbered_chained_and_queued` |
 | R7 | a credit note for part of an invoice, with negative prices, totals and payments | All days | A note for an invoice from an earlier day | `the_saved_requests_have_the_fields_fdms_lists` |
 | R8 | a credit note that names its invoice by device, day and receipt number, without FDMS's own receipt ID | All days | The same | The same |
-| R9 | prices with tax and prices without | With on all days, without on day 3 | | `tax_is_added_when_prices_exclude_it` |
-| R10 | tax worked out once on the sum of the lines: 3.33 and 4.44 at 15.5% gave 1.04, where rounding each line gives 1.05 | Day 3 | Whether 1.05 is refused | `tax_is_rounded_once_for_each_tax_not_on_each_line` |
-| R11 | half a cent of tax rounded up: 3.00 without tax at 15.5% is 46.5 cents, sent as 0.47 | Day 3 | Whether 0.46 is refused | `a_whole_test_day_runs_and_can_run_again` |
+| R9 | prices with tax and prices without | With on all days, without on days 3 and 4 | | `tax_is_added_when_prices_exclude_it` |
+| R10 | tax worked out once on the sum of the lines: 3.33 and 4.44 at 15.5% gave 1.04, where rounding each line gives 1.05 | Days 3 and 4 | Whether 1.05 is refused | `tax_is_rounded_once_for_each_tax_not_on_each_line` |
+| R11 | half a cent of tax rounded up: 3.00 without tax at 15.5% is 46.5 cents, sent as 0.47 | Days 3 and 4 | Whether 0.46 is refused | `a_whole_test_day_runs_and_can_run_again` |
 | R12 | receipts without a buyer or a tax code | All days | Receipts with them | `receipts_are_numbered_chained_and_queued` |
-| R13 | the QR link, made from the raw signature bytes. ZIMRA's site shows all 12 receipts as valid. With one digit of the code changed, it says that the invoice isn't received yet | The links of all days, opened on 31 December 2026 | | `qr_data_matches_a_published_receipt` |
+| R13 | the QR link, made from the raw signature bytes. ZIMRA's site shows all 12 receipts of days 1 to 3 as valid. With one digit of the code changed, it says that the invoice isn't received yet | The links of days 1 to 3, opened on 31 December 2026 | | `qr_data_matches_a_published_receipt` |
 | R14 | the link between a credit note and its invoice. ZIMRA's site lists the right credited amount on all five invoices that have a note | The same | | `the_saved_requests_have_the_fields_fdms_lists` |
 
 ### Days
@@ -56,8 +59,8 @@ FDMS accepted all 12 receipts without validation errors, and closed each day wit
 | ID | FDMS | Seen on | It doesn't show | Kept by |
 |---|---|---|---|---|
 | D1 | closes a day signed with the text in section 5.2 of the design | All days | A day that closes on a later date than it opened | `a_day_signs_its_counters_in_the_written_order` |
-| D2 | takes the totals sorted by type, then currency, then tax ID or money type. ZIMRA's sample has currency last | Day 3. Days 1 and 2 had too little in them to tell | Whether taxes are sorted by ID or by rate. Both gave the same order | The same |
-| D3 | takes cash before card, which is the order of ZIMRA's numbers and not of the alphabet | Day 3 | Other ways of paying | The same |
+| D2 | takes the totals sorted by type, then currency, then tax ID or money type. ZIMRA's sample has currency last | Days 3 and 4. Days 1 and 2 had too little in them to tell | Whether taxes are sorted by ID or by rate. Both gave the same order | The same |
+| D3 | takes cash before card, which is the order of ZIMRA's numbers and not of the alphabet | Days 3 and 4 | Other ways of paying | The same |
 | D4 | takes money types without the stray `L` in ZIMRA's sample | All days | | The same |
 | D5 | takes totals with the zero ones left out | All days, such as the tax on exempt sales | Whether zeros are refused | The same |
 | D6 | allows several fiscal days on one date | Days 1 to 3 | | `a_whole_test_day_runs_and_can_run_again` |
