@@ -50,7 +50,8 @@ pub(crate) struct Settings {
 pub(crate) struct Service {
     engine: Engine,
     settings: Settings,
-    devices: RwLock<BTreeMap<DeviceId, Arc<Running>>>,
+    /// A device that couldn't be opened has the reason in its place.
+    devices: RwLock<BTreeMap<DeviceId, Result<Arc<Running>>>>,
     /// Held while registering, so that two calls can't use one key.
     registering: Mutex<()>,
     /// Tells the main thread to stop the process.
@@ -132,8 +133,9 @@ impl<'de> Deserialize<'de> for Zeroized {
 }
 
 impl Service {
-    /// Opens every device in the folder. The receiver gets a message if the
-    /// service has to be restarted.
+    /// Opens every device in the folder. One that can't be opened doesn't stop
+    /// the others, but with none at all there is no point in starting. The
+    /// receiver gets a message if the service has to be restarted.
     pub(crate) fn start(
         engine: Engine,
         settings: Settings,
@@ -146,10 +148,24 @@ impl Service {
             registering: Mutex::default(),
             stop,
         });
+        let mut failed = None;
         for id in service.engine.registered()? {
-            service
-                .open(id)
-                .map_err(|error| format!("device {id} can't be opened: {error}"))?;
+            let Err(mut error) = service.open(id) else {
+                continue;
+            };
+            let why = format!("device {id} can't be opened: {error}");
+            if error.is_fatal() {
+                return Err(why.into());
+            }
+            error.message = format!("{why}. Fix that, then start Tela again");
+            service.log(&error.message);
+            service.put(id, Err(error));
+            failed.get_or_insert(why);
+        }
+        if let Some(why) = failed
+            && service.running().is_empty()
+        {
+            return Err(why.into());
         }
         let watcher = Arc::clone(&service);
         std::thread::Builder::new().spawn(move || {
@@ -210,11 +226,18 @@ impl Service {
         std::thread::Builder::new()
             .spawn(move || service.send(&sender))
             .map_err(|error| ApiError::new(Code::Internal, error.to_string()))?;
-        self.devices
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, running);
+        self.put(id, Ok(running));
         Ok(())
+    }
+
+    fn put(&self, id: DeviceId, device: Result<Arc<Running>>) {
+        let mut devices = self.devices.write().unwrap_or_else(PoisonError::into_inner);
+        devices.insert(id, device);
+    }
+
+    fn running(&self) -> Vec<Arc<Running>> {
+        let devices = self.devices.read().unwrap_or_else(PoisonError::into_inner);
+        devices.values().flatten().cloned().collect()
     }
 
     /// Answers calls until the process ends.
@@ -258,8 +281,8 @@ impl Service {
         let device = numbers
             .next()
             .and_then(|no| DeviceId::new(no).ok())
-            .and_then(|id| self.device(id))
             .ok_or(Code::DeviceNotFound)?;
+        let device = self.device(device)?;
         let mut receipt_no = || {
             let no = numbers.next().and_then(|no| ReceiptGlobalNo::new(no).ok());
             no.ok_or(ApiError::from(Code::ReceiptNotFound))
@@ -323,9 +346,10 @@ impl Service {
         }
     }
 
-    fn device(&self, id: DeviceId) -> Option<Arc<Running>> {
+    fn device(&self, id: DeviceId) -> Result<Arc<Running>> {
         let devices = self.devices.read().unwrap_or_else(PoisonError::into_inner);
-        devices.get(&id).cloned()
+        let device = devices.get(&id).cloned();
+        device.unwrap_or_else(|| Err(Code::DeviceNotFound.into()))
     }
 
     /// Registers a device. It can be repeated after any failure, and carries on
@@ -354,13 +378,15 @@ impl Service {
             .registering
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if self.device(id).is_some() {
+        if self.device(id).is_ok() {
             return Err(Code::DeviceExists.into());
         }
         let (server, path) = (&self.settings.server, key_file(&self.settings.folder, id));
-        if self.engine.certificate(id)?.is_some() {
+        // Without its key, a device can only be registered again with a new one.
+        if self.engine.certificate(id)?.is_some() && path.exists() {
             // Registered before, but something stopped it from finishing.
             let (saved, certificate) = setup::registered(&self.engine, id)?;
+            let saved = setup::with_model(saved, &registration);
             let signer: Arc<dyn Signer> =
                 Arc::new(SoftwareKey::open(&path, &self.settings.passphrase)?);
             let connection = tela_fiscal_engine::Connection::to_server(
@@ -370,7 +396,9 @@ impl Service {
                 Arc::clone(&signer),
             )?;
             if setup::still_accepted(&connection, id)? {
-                return self.finish(&saved, certificate, signer, last_used);
+                let status = self.finish(&saved, certificate, signer, last_used)?;
+                self.engine.save_registration(&saved)?;
+                return Ok(status);
             }
         }
 
@@ -413,14 +441,12 @@ impl Service {
         let id = ready.device.id();
         self.run(ready)?;
         self.log(&format!("Device {id} is registered."));
-        self.device(id).ok_or(Code::DeviceNotFound)?.status()
+        self.device(id)?.status()
     }
 
     /// Tells the operator, once for each day, that it has to be closed soon.
     pub(crate) fn warn(&self, now: LocalDateTime, warned: &mut BTreeMap<DeviceId, FiscalDayNo>) {
-        let devices = self.devices.read().unwrap_or_else(PoisonError::into_inner);
-        let devices: Vec<_> = devices.values().cloned().collect();
-        for running in devices {
+        for running in self.running() {
             let device = &running.ready.device;
             // The calls that use the device report a database that fails.
             let Some(day) = device.standing().ok().and_then(|standing| standing.day) else {
@@ -473,6 +499,10 @@ impl Service {
                         self.log_marks(id, &receipt);
                     }
                     pause = FIRST_PAUSE;
+                    // A long queue takes a while, and the problem is over now.
+                    if running.note(None) {
+                        self.log(&format!("Device {id} is sending again."));
+                    }
                     continue;
                 }
                 Err(error) => Some(ApiError::from(error)),

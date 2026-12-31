@@ -61,7 +61,9 @@ struct FileLock {
 
 impl FileLock {
     fn take(database: &Path) -> Result<Self, OpenError> {
-        let connection = Connection::open(beside(database, ".lock"))?;
+        let path = beside(database, ".lock");
+        make_private(&path)?;
+        let connection = Connection::open(path)?;
         connection.busy_timeout(Duration::ZERO)?;
         match connection.execute_batch("BEGIN EXCLUSIVE") {
             Ok(()) => Ok(Self {
@@ -73,6 +75,26 @@ impl FileLock {
             Err(error) => Err(error.into()),
         }
     }
+}
+
+/// Makes an empty file that only its owner can read, unless there is a file
+/// already. SQLite would let every user read it, and receipts name buyers. Its
+/// other files get the permissions of the database. On Windows they all get the
+/// folder's.
+fn make_private(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error),
+            _ => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 /// The path with something added to the file name.
@@ -102,6 +124,7 @@ impl Sqlite {
             folder.canonicalize()?.join(name)
         };
         let lock = FileLock::take(&path)?;
+        make_private(&path)?;
         let mut connection = Connection::open(&path)?;
         connection.busy_timeout(BUSY)?;
         let done = migrations_done(&connection)?;
@@ -181,6 +204,7 @@ fn back_up(connection: &Connection, path: &Path, version: usize) -> Result<(), O
     let name = unfinished
         .to_str()
         .ok_or_else(|| std::io::Error::other("the database path is not valid Unicode"))?;
+    make_private(&unfinished)?;
     connection.execute("VACUUM INTO ?1", [name])?;
     File::options().write(true).open(&unfinished)?.sync_all()?;
     fs::rename(&unfinished, &backup)?;

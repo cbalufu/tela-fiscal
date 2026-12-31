@@ -230,27 +230,35 @@ fn register(
     let key_file = key_file(&folder, device);
     let place = server(registration.environment);
     let mut opened = None;
-    if let Some(certificate) = engine.certificate(device)? {
-        // Registered before, but something may have stopped it from finishing.
-        let signer = open_key(&key_file, person)?;
-        let connection =
-            Connection::to_server(&place, &registration, &certificate, Arc::clone(&signer))?;
-        if setup::still_accepted(&connection, device)? {
-            return finish(
-                &engine,
-                &registration,
-                certificate,
-                signer,
-                last_used,
-                person,
-                &place,
-            );
-        }
-        person.tell(
-            "ZIMRA no longer accepts this device's certificate, so it has to be registered again. \
-             First choose Reset Device Activation for it in ZIMRA's portal.",
-        );
-        opened = Some(signer);
+    if engine.certificate(device)?.is_some() {
+        let why = if key_file.exists() {
+            // Registered before, but something may have stopped it from finishing.
+            let (saved, certificate) = setup::registered(&engine, device)?;
+            let saved = setup::with_model(saved, &registration);
+            let signer = open_key(&key_file, person)?;
+            let connection =
+                Connection::to_server(&place, &saved, &certificate, Arc::clone(&signer))?;
+            if setup::still_accepted(&connection, device)? {
+                finish(
+                    &engine,
+                    &saved,
+                    certificate,
+                    signer,
+                    last_used,
+                    person,
+                    &place,
+                )?;
+                return Ok(engine.save_registration(&saved)?);
+            }
+            opened = Some(signer);
+            "ZIMRA no longer accepts this device's certificate"
+        } else {
+            "This device's signing key is not in the folder any more"
+        };
+        person.tell(&format!(
+            "{why}, so it has to be registered again. First choose Reset Device Activation for it \
+             in ZIMRA's portal."
+        ));
     }
 
     let registrar = Registrar::to_server(&place, registration.clone())?;
@@ -351,9 +359,7 @@ fn submit(
         .map_err(|error| format!("the receipt file can't be read: {error}"))?;
     let receipt = crate::json::new_receipt(&json)?;
     let (_engine, ready) = open(options, person, server)?;
-    // Asks for the time as well. Without an answer, the receipt is still issued.
-    let _ = ready.device.fdms_status(&ready.connection);
-    ready.device.check_clock(&ready.connection);
+    ready.device.ask_clock(&ready.connection);
     // An invoice number is never used twice, so it can serve as the key.
     let saved = ready
         .device

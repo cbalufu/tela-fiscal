@@ -41,4 +41,4 @@ That covers invoices, credit notes, prices with and without tax, signatures, and
 - databases other than SQLite
 - libraries for Android and iPhone
 
-If one device's records can't be opened, `tela serve` doesn't start for any of them. Addresses, fields and commands can still change before `v1.0`.
+Addresses, fields and commands can still change before `v1.0`.

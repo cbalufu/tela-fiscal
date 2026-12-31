@@ -236,6 +236,13 @@ impl Device {
         *self.clock_ahead() = ahead;
     }
 
+    /// The same, for a connection that is new and so has no answer to go by yet.
+    /// It always asks FDMS, but waits only a few seconds.
+    pub fn ask_clock(&self, connection: &Connection) {
+        connection.ask_time(self.id);
+        self.check_clock(connection);
+    }
+
     fn clock_ahead(&self) -> MutexGuard<'_, Option<i64>> {
         self.clock_ahead
             .lock()
