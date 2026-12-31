@@ -23,6 +23,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 subtle = "2.6.1"
 tela-fiscal-engine = { path = "../engine" }
+tela-fiscal-service = { path = "../service" }
 zeroize = "1.9.2"
 
 [dev-dependencies]

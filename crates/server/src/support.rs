@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tela_fiscal_engine::core::{DeviceId, ReceiptGlobalNo, Signer};
 use tela_fiscal_engine::{Clock, Device, Engine, EngineError, SystemClock};
 
-use crate::problem::ApiError;
+use tela_fiscal_service::ApiError;
 
 /// How many of the latest receipts to include.
 const RECEIPTS: u32 = 200;

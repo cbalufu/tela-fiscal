@@ -13,7 +13,7 @@ Read [DESIGN.md](DESIGN.md) first. Section 2 lists the rules that must never bre
 - **`crates/fake-fdms` follows the spec, not the engine.** If a test fails, find out what the spec says before changing either. Say so where the spec is silent.
 - **What a database must do** is in `crates/engine/src/storage/mod.rs`. Numbering and signing rules stay in `device.rs`, never in one database's code.
 - A field added to `Content` in `receipt.rs` must be left out when it is empty, or a retry from before an upgrade looks like a different receipt.
-- **The API is described in `crates/server/openapi.json`**, written by hand. Change it together with the code: the tests compare the addresses, the error codes and every answer.
+- **The API is described in `crates/service/openapi.json`**, written by hand. Change it together with the code: the tests compare the addresses, the error codes and every answer.
 - **Never contact FDMS in a test**, not even its test system. Use `crates/fake-fdms`.
 - Never put private keys, activation keys, API tokens or buyer details in code, logs, errors or tests.
 

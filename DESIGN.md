@@ -56,14 +56,15 @@ tela-fiscal/
   crates/
     core/       tela-fiscal-core     pure logic, no network, disk or clock
     engine/     tela-fiscal-engine   storage, queue, FDMS client, recovery
-    server/     tela-fiscal          HTTP API and command line
+    service/    tela-fiscal-service  devices, the calls about them, sending in the background
+    server/     tela-fiscal          HTTP and the token in front of it, and the command line
     ffi/        tela-fiscal-ffi      Android key store and check; Kotlin and Swift bindings (later)
     fake-fdms/                       fake FDMS server for tests
   vectors/                           test data, readable from any language
   DESIGN.md  AGENTS.md  SECURITY.md  CONTRIBUTING.md  LICENSE
 ```
 
-Dependencies point one way: `server` and `ffi` use `engine`, and `engine` uses `core`. `core` forbids `unsafe`.
+Dependencies point one way: `server` uses `service` (and so will `ffi`), `service` uses `engine`, and `engine` uses `core`. `core` forbids `unsafe`.
 
 The command is `tela`. The same program is also installed as `tela-fiscal`; use that name in scripts and service files, in case another tool owns `tela`.
 
@@ -455,7 +456,7 @@ If the answer in step 3 is lost, trying again with the same signing key is safe.
 
 ## 10. Local API
 
-`tela serve` runs it, for every device in the folder. A device that can't be opened doesn't stop the others: it is logged, and every call about it gets the reason. It is bound to `127.0.0.1` and described by [`crates/server/openapi.json`](crates/server/openapi.json), so any language can generate a client. Tests hold every answer to that file.
+`tela serve` runs it, for every device in the folder. A device that can't be opened doesn't stop the others: it is logged, and every call about it gets the reason. It is bound to `127.0.0.1` and described by [`crates/service/openapi.json`](crates/service/openapi.json), so any language can generate a client. Tests hold every answer to that file.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -566,7 +567,7 @@ Property that must always hold: **after any crash, timeout or retry, there are n
 5. **`v0.1` public release.** Test environment only, clearly labelled. [`docs/releasing.md`](docs/releasing.md) says what has to be true first.
 6. **Android**, with Keystore. In four parts:
    1. Sign with a Keystore key. **Passed on 31 December 2026** on a Pixel with Android 17, with the key in its security chip. A run three hours later, in airplane mode, used the same key.
-   2. Move what `tela serve` does with a device, apart from HTTP, to where `ffi` can use it too.
+   2. Move what `tela serve` does with a device, apart from HTTP, to `service`, where `ffi` can use it too. An app then makes the same calls as over HTTP, described by the same `openapi.json`, without a network or a token. Where the keys are kept is for the caller to say.
    3. The Kotlin library: register, open, submit, close and status, with sending in the background. Tested in an emulator against the fake FDMS.
    4. A test day on ZIMRA's test system from a phone.
 7. **Offline mode**, Windows TPM, iOS.

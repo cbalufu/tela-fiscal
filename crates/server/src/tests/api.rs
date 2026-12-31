@@ -10,14 +10,16 @@ use serde_json::{Value, json};
 use tela_fiscal_engine::Engine;
 
 use super::*;
+use crate::api::{self, KeyFiles};
 use crate::files;
-use crate::problem::Code;
-use crate::service::{ROUTES, Service, Settings};
+use tela_fiscal_service::{Code, Service, Settings, addresses};
 
 const TIN: &str = "1234567890";
 
 fn openapi() -> Result<Value> {
-    Ok(serde_json::from_str(include_str!("../../openapi.json"))?)
+    Ok(serde_json::from_str(include_str!(
+        "../../../service/openapi.json"
+    ))?)
 }
 
 /// Checks a value against a schema: nothing missing, nothing extra.
@@ -82,10 +84,11 @@ impl Api {
         let log = Arc::new(Mutex::new(String::new()));
         let kept = Arc::clone(&log);
         let settings = Settings {
-            folder: rig.folder.clone(),
             server: Server::stand_in(rig.fdms.address(), rig.fdms.root()).ok_or("no server")?,
-            token: token.clone(),
-            passphrase: Zeroizing::new(PASSPHRASE.to_owned()),
+            keys: Box::new(KeyFiles {
+                folder: rig.folder.clone(),
+                passphrase: Zeroizing::new(PASSPHRASE.to_owned()),
+            }),
             log: Arc::new(move |text| {
                 if let Ok(mut log) = kept.lock() {
                     log.push_str(text);
@@ -96,8 +99,8 @@ impl Api {
         let (service, _) = Service::start(engine, settings)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
-        let listening = Arc::clone(&service);
-        std::thread::spawn(move || listening.listen(&listener).ok());
+        let (listening, its_token) = (Arc::clone(&service), token.clone());
+        std::thread::spawn(move || api::listen(listening, &listener, its_token).ok());
         Ok(Self {
             port,
             token: token.to_string(),
@@ -682,9 +685,8 @@ fn the_openapi_file_lists_every_address_and_code() -> Result {
             written.push((method.to_uppercase(), path.clone()));
         }
     }
-    let mut built: Vec<_> = ROUTES
-        .iter()
-        .map(|(method, path, _)| ((*method).to_owned(), (*path).to_owned()))
+    let mut built: Vec<_> = addresses()
+        .map(|(method, path)| (method.to_owned(), path.to_owned()))
         .collect();
     written.sort();
     built.sort();
