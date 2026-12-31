@@ -37,6 +37,17 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --all-targets --locked -- -D warnings
 
+  # Proves the rounding and the day totals. DESIGN.md section 11 says how far.
+  proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable install --locked kani-verifier --version 0.69.0
+      - run: cargo +stable kani setup
+      - run: cargo +stable kani -p tela-fiscal-core -Z stubbing -j --output-format terse
+
   # The oldest compiler we promise, and the phones that will embed the engine.
   # SQLite and AWS-LC are C, so each phone needs its own maker's compiler.
   portability:

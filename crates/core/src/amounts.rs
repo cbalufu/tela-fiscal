@@ -123,3 +123,7 @@ fn divide(amount: i128, by: i128) -> Option<Cents> {
     let signed = magnitude.checked_mul(amount.signum())?;
     i64::try_from(signed).ok().map(Cents::new)
 }
+
+#[cfg(kani)]
+#[path = "proofs/rounding.rs"]
+mod proofs;

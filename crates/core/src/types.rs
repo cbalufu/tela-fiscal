@@ -243,6 +243,7 @@ sequence!(ReceiptGlobalNo);
 
 /// An ISO 4217 currency code, uppercase.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Currency([u8; 3]);
 
 impl Currency {

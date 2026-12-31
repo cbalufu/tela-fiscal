@@ -1,5 +1,8 @@
 //! Fiscal day counters (§6).
 
+#[cfg(kani)]
+use self::proofs::BTreeMap;
+#[cfg(not(kani))]
 use std::collections::BTreeMap;
 
 use crate::receipt::{Payment, ReceiptTaxes};
@@ -148,32 +151,30 @@ impl DayCounters {
             return Err(CounterError::PaymentsDoNotMatchTaxes { paid, taxed });
         }
 
+        // Work on a copy so that an overflow half way through counts nothing.
+        let mut updated = self.0.clone();
+        let mut add = |key, amount| {
+            let value = updated.entry(key).or_default();
+            *value = value.checked_add(amount).ok_or(CounterError::Overflow)?;
+            Ok(())
+        };
         let (sales, tax) = TaxCounter::pair(receipt_type);
-        let by_tax = taxes.lines().iter().flat_map(|line| {
+        for line in taxes.lines() {
             let key = |counter| CounterKey::ByTax {
                 counter,
                 currency,
                 tax_id: line.tax_id,
                 tax_percent: line.tax_percent,
             };
-            [
-                (key(sales), line.sales_amount_with_tax),
-                (key(tax), line.tax_amount),
-            ]
-        });
-        let by_money = payments.iter().map(|payment| {
+            add(key(sales), line.sales_amount_with_tax)?;
+            add(key(tax), line.tax_amount)?;
+        }
+        for payment in payments {
             let key = CounterKey::Balance {
                 currency,
                 money_type: payment.money_type,
             };
-            (key, payment.amount)
-        });
-
-        // Work on a copy so that an overflow half way through counts nothing.
-        let mut updated = self.0.clone();
-        for (key, amount) in by_tax.chain(by_money) {
-            let value = updated.entry(key).or_default();
-            *value = value.checked_add(amount).ok_or(CounterError::Overflow)?;
+            add(key, payment.amount)?;
         }
         self.0 = updated;
         Ok(())
@@ -188,3 +189,7 @@ impl DayCounters {
             .filter(|(_, value)| *value != Cents::ZERO)
     }
 }
+
+#[cfg(kani)]
+#[path = "proofs/day_totals.rs"]
+mod proofs;

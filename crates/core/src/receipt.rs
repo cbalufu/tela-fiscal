@@ -60,6 +60,13 @@ impl ReceiptTaxes {
         }
     }
 
+    /// For proofs about totals, where the order doesn't matter and sorting is
+    /// slow to reason about.
+    #[cfg(kani)]
+    pub(crate) const fn in_any_order(lines: Vec<ReceiptTax>) -> Self {
+        Self(lines)
+    }
+
     /// The lines in signing order. Send them to FDMS in this order too.
     pub fn lines(&self) -> &[ReceiptTax] {
         &self.0

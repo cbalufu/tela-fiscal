@@ -82,6 +82,7 @@ The command is `tela`. The same program is also installed as `tela-fiscal`; use 
 | CSR and certificates | **Used:** `x509-cert` |
 | Mobile bindings | `uniffi`. The Android check has one function, so it uses `jni` alone. Choose in milestone 6 |
 | Randomised tests | `proptest` |
+| Proofs | **Used:** `kani`, a separate tool. It is not a dependency, and nothing it needs is in a build |
 
 ## 4. Core types
 
@@ -519,10 +520,31 @@ tela serve
 | Layer | How |
 |---|---|
 | Core | Vectors, plus randomised tests for sorting, formatting and rounding |
+| Rounding and day totals | Proofs, below |
 | Engine | Fake FDMS that can time out, drop responses, reject, return Red or Grey, and fail a close |
 | Crash safety | Kill the process at every step of 8.1, restart, and check the chain |
 | Real FDMS | Manual run against the test environment before each release |
 | Platforms | Same vectors on Windows, Linux and Android |
+
+### Proofs
+
+A test tries some values. A proof covers all of them. The ones in `crates/core/src/proofs/` run on every pull request, and [AGENTS.md](AGENTS.md) says how to run them:
+
+| Proved | For |
+|---|---|
+| A line total is the nearest cent, with halves away from zero, and is refused only when it is too large to hold | Every price and quantity |
+| So is tax added on top | Every amount and rate |
+| So is tax inside a price. It is never refused, and never more than the price | Every amount and rate |
+| A credit note rounds exactly like the sale it reverses | Every amount |
+| A receipt moves each day total by exactly its own lines, and a refused receipt moves none | Any day so far, and any receipt with two tax lines and two payments |
+| A counted receipt adds the same to the money totals as to the sales totals, and its payments all have the right sign | The same receipts |
+
+What they don't show:
+
+- **Whether FDMS rounds the same way.** They prove that the code does what section 5.5 says, not that section 5.5 is right. Question 9 is still open.
+- **Longer receipts.** Two lines and two payments are the limit. The randomised tests cover more.
+- **What they take on trust:** the processor's division, and the standard library's map. Each is replaced by a simple stand-in, because the real one is too big for the solver.
+- **Signing order, storage and sending.** Tests cover those.
 
 Property that must always hold: **after any crash, timeout or retry, there are no gaps or duplicates, and every hash links to the one before it.**
 
