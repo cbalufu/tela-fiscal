@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Tela local API",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "Fiscal receipts for Zimbabwe's FDMS, from programs on the same machine. **For ZIMRA's test system only.** Not affiliated with or endorsed by ZIMRA.\n\nEvery call needs the token from the `api-token` file in Tela's folder. Web pages can't call this API. Money is always text, such as `\"10.00\"`. Ignore fields you don't know, because later versions can add some.\n\nIf a device can't be opened when Tela starts, every call about it is refused with the reason, such as `key_file_unusable` or `records_damaged`, until that is fixed and Tela is started again. Other devices keep working.",
     "license": {
       "name": "Apache-2.0",

@@ -46,6 +46,8 @@ Windows may warn that it doesn't know the program, because it isn't signed by a 
 
 From here on, the commands are the same on both, so this guide writes `./tela`. PowerShell takes that too.
 
+**To update an earlier version,** stop Tela and wait until it has ended. Unpack the new download, and put its files over the old ones. Leave `tela-data` where it is: the new version carries on from it, and you don't register again. Then start Tela.
+
 ## 3. Register the device
 
 Use your own details in place of these:
