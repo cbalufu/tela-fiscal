@@ -48,6 +48,8 @@ FDMS accepted all 12 receipts without validation errors, and closed each day wit
 | R10 | tax worked out once on the sum of the lines: 3.33 and 4.44 at 15.5% gave 1.04, where rounding each line gives 1.05 | Day 3 | Whether 1.05 is refused | `tax_is_rounded_once_for_each_tax_not_on_each_line` |
 | R11 | half a cent of tax rounded up: 3.00 without tax at 15.5% is 46.5 cents, sent as 0.47 | Day 3 | Whether 0.46 is refused | `a_whole_test_day_runs_and_can_run_again` |
 | R12 | receipts without a buyer or a tax code | All days | Receipts with them | `receipts_are_numbered_chained_and_queued` |
+| R13 | the QR link, made from the raw signature bytes. ZIMRA's site shows all 12 receipts as valid. With one digit of the code changed, it says that the invoice isn't received yet | The links of all days, opened on 31 December 2026 | | `qr_data_matches_a_published_receipt` |
+| R14 | the link between a credit note and its invoice. ZIMRA's site lists the right credited amount on all five invoices that have a note | The same | | `the_saved_requests_have_the_fields_fdms_lists` |
 
 ### Days
 
@@ -62,13 +64,12 @@ FDMS accepted all 12 receipts without validation errors, and closed each day wit
 
 ## Not proven yet
 
-"Question" is the number in section 13 of the design. **A receipt that FDMS marks Red can't be withdrawn, and its day has to be closed by hand in ZIMRA's portal.** Try one new thing per day, on a test device only, so that a refusal has one possible cause.
+"Question" is the number in section 13 of the design. U1 is now R13. **A receipt that FDMS marks Red can't be withdrawn, and its day has to be closed by hand in ZIMRA's portal.** Try one new thing per day, on a test device only, so that a refusal has one possible cause.
 
 ### Can be tried with Tela as it is
 
 | ID | Unknown | Question | How to settle it |
 |---|---|---|---|
-| U1 | Does the QR code of Tela's own receipts show as valid on ZIMRA's site? | 6 | Open the link of an accepted receipt. This needs no new test day |
 | U2 | Is a price × quantity that needs rounding accepted? | 9 | A sale of 0.333 kg at 1.99, which Tela makes 0.66 |
 | U3 | Is half a cent rounded away from zero on a credit note too? | 9 | Credit the 3.00 without tax of R11. Its tax is -46.5 cents, and Tela sends -0.47 |
 | U4 | Can a credit note change an invoice from an earlier day? | | Issue one the day after |
