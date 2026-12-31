@@ -565,6 +565,8 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 
 ### Evidence so far
 
+[docs/fdms-behaviour.md](docs/fdms-behaviour.md) lists everything Tela itself has seen FDMS do, and how the open questions could be settled. This section also has what others report.
+
 "The test day" is Tela's own run on ZIMRA's test system on 30 December 2026, on Linux. It registered a device that other software had used, with a new P-256 key, and continued from that software's last day and receipt. It opened a day and sent an invoice and a credit note in USD. FDMS accepted both without validation errors, and closed the day automatically. "The second test day", on the same date, did the same in USD and ZWG. Those two days used only the exempt and 0% taxes, and their closes had totals for cash only. "The third test day", still on that date, was in USD and ZWG with tax at 15.5% and an exempt line, and with totals for cash and card. FDMS accepted its six receipts without validation errors, and closed it automatically. "The earlier client" is the maintainer's own closed-source FDMS client, which has registered devices, sent receipts and closed days there. "zimra-fdms" is an MIT-licensed [TypeScript client](https://github.com/munashe-chivandire/zimra-fdms) whose README says it was checked against ZIMRA's test environment. We have not verified that claim.
 
 | # | Status | Evidence | What Tela does |

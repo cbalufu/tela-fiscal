@@ -12,7 +12,7 @@ Report security problems [privately](SECURITY.md), not in an issue.
 ## What helps now
 
 1. **Evidence from ZIMRA's test environment.** A receipt or fiscal day it accepted, with the exact fields that were signed. [`vectors/README.md`](vectors/README.md) says what to include and what to remove.
-2. **Answers to the open questions** in section 13 of the design. The most useful are whether ECDSA signatures are DER or raw, and whether currency or tax ID sorts first.
+2. **Answers to the open questions** in section 13 of the design. [What Tela has seen FDMS do](docs/fdms-behaviour.md) says how each could be settled. The most useful are how big a rounding difference FDMS allows, and whether it accepts a price × quantity that needs rounding.
 3. **Mistakes in the signing rules**, with the section of ZIMRA's spec that shows the problem.
 4. **Tests and clearer docs** for what is already built.
 

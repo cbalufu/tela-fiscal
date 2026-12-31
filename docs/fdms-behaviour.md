@@ -1,0 +1,101 @@
+# What Tela has seen FDMS do
+
+This is Tela's own record of how ZIMRA's test system behaves, and what is still unproven. Everything here comes from Tela's own runs. What ZIMRA's documents say, and what other clients report, is in [DESIGN.md](../DESIGN.md#13-open-questions). "§" means a section of ZIMRA's Fiscal Device Gateway API v7.2.
+
+**Seen is not the same as required.** FDMS has not refused anything in these runs, and nothing wrong was sent on purpose. So they show what it accepts, not what it would refuse. The live system has never been tried.
+
+What is said about signing texts relies on FDMS checking the signatures, as §8.2.1 says (RCPT020). Tela hasn't tested that with a wrong one.
+
+## The runs
+
+All on ZIMRA's test system on 30 December 2026, with `tela test-day` on Linux. The device was in online mode and signed with a P-256 key. Other software had used it before.
+
+| Run | Currencies | Taxes | Paid by | Receipts |
+|---|---|---|---|---|
+| Day 1 | USD | Exempt and 0% | Cash and card, but the card total came to zero | 2 |
+| Day 2 | USD and ZWG | Exempt and 0% | The same | 4 |
+| Day 3 | USD and ZWG | Exempt and 15.5% | Cash and card, both with a total left | 6 |
+
+FDMS accepted all 12 receipts without validation errors, and closed each day without anyone using ZIMRA's portal.
+
+## Proven
+
+"Kept by" names the test that fails if Tela stops doing it this way. These tests use made-up data or a fake FDMS. They keep Tela the same, and are not evidence about ZIMRA.
+
+### Connecting
+
+| ID | FDMS | Seen on | It doesn't show | Kept by |
+|---|---|---|---|---|
+| C1 | names the taxpayer and registers a device before that device has a certificate | Registration | | `a_new_device_registers_and_does_a_whole_day` |
+| C2 | issues a certificate for a P-256 key, valid for about six months | Registration | RSA keys | The same |
+| C3 | registers a device again that other software had registered, and reports that software's last closed day | Registration | Whether the activation has to be reset first. Nobody recorded that | `a_device_from_other_software_carries_on_from_its_last_day` |
+| C4 | accepts Tela's TLS connection with the device's certificate, and has a certificate of its own from an authority on Mozilla's list | All days | Which TLS version and cipher were used | `a_new_device_registers_and_does_a_whole_day` |
+| C5 | takes the paths and the `DeviceModelName` and `DeviceModelVersion` headers in section 7.1 of the design | All days | Whether it checks the headers | `each_request_has_the_headers_and_the_exact_body` |
+
+### Receipts
+
+| ID | FDMS accepts | Seen on | It doesn't show | Kept by |
+|---|---|---|---|---|
+| R1 | the signing text in section 5.1 of the design, hashed once | All days | | `receipts_match_their_published_hashes` |
+| R2 | ECDSA signatures sent as DER | All days | Whether raw signatures are refused | `an_ecdsa_signature_covers_the_signing_string_hashed_once` |
+| R3 | no previous hash in the first receipt of a day, even when the device has issued receipts before | All days | | `first_receipt_of_a_day_signs_no_previous_hash` |
+| R4 | the previous receipt's hash in every later receipt of the day | All days | | The same |
+| R5 | an empty percentage for exempt, `0.00` for 0% and `15.50` for 15.5% in the signing text | Exempt on all days, 0% on days 1 and 2, 15.5% on day 3 | | `exempt_and_zero_rated_sign_differently`, `percentages_always_have_two_decimals` |
+| R6 | receipt numbers that carry on from other software, and from one day to the next, while the day's own counter restarts at 1 | All days | | `a_device_from_other_software_carries_on_from_its_last_day`, `receipts_are_numbered_chained_and_queued` |
+| R7 | a credit note for part of an invoice, with negative prices, totals and payments | All days | A note for an invoice from an earlier day | `the_saved_requests_have_the_fields_fdms_lists` |
+| R8 | a credit note that names its invoice by device, day and receipt number, without FDMS's own receipt ID | All days | The same | The same |
+| R9 | prices with tax and prices without | With on all days, without on day 3 | | `tax_is_added_when_prices_exclude_it` |
+| R10 | tax worked out once on the sum of the lines: 3.33 and 4.44 at 15.5% gave 1.04, where rounding each line gives 1.05 | Day 3 | Whether 1.05 is refused | `tax_is_rounded_once_for_each_tax_not_on_each_line` |
+| R11 | half a cent of tax rounded up: 3.00 without tax at 15.5% is 46.5 cents, sent as 0.47 | Day 3 | Whether 0.46 is refused | `a_whole_test_day_runs_and_can_run_again` |
+| R12 | receipts without a buyer or a tax code | All days | Receipts with them | `receipts_are_numbered_chained_and_queued` |
+
+### Days
+
+| ID | FDMS | Seen on | It doesn't show | Kept by |
+|---|---|---|---|---|
+| D1 | closes a day signed with the text in section 5.2 of the design | All days | A day that closes on a later date than it opened | `a_day_signs_its_counters_in_the_written_order` |
+| D2 | takes the totals sorted by type, then currency, then tax ID or money type. ZIMRA's sample has currency last | Day 3. Days 1 and 2 had too little in them to tell | Whether taxes are sorted by ID or by rate. Both gave the same order | The same |
+| D3 | takes cash before card, which is the order of ZIMRA's numbers and not of the alphabet | Day 3 | Other ways of paying | The same |
+| D4 | takes money types without the stray `L` in ZIMRA's sample | All days | | The same |
+| D5 | takes totals with the zero ones left out | All days, such as the tax on exempt sales | Whether zeros are refused | The same |
+| D6 | allows several fiscal days on one date | Days 1 to 3 | | `a_whole_test_day_runs_and_can_run_again` |
+
+## Not proven yet
+
+"Question" is the number in section 13 of the design. **A receipt that FDMS marks Red can't be withdrawn, and its day has to be closed by hand in ZIMRA's portal.** Try one new thing per day, on a test device only, so that a refusal has one possible cause.
+
+### Can be tried with Tela as it is
+
+| ID | Unknown | Question | How to settle it |
+|---|---|---|---|
+| U1 | Does the QR code of Tela's own receipts show as valid on ZIMRA's site? | 6 | Open the link of an accepted receipt. This needs no new test day |
+| U2 | Is a price × quantity that needs rounding accepted? | 9 | A sale of 0.333 kg at 1.99, which Tela makes 0.66 |
+| U3 | Is half a cent rounded away from zero on a credit note too? | 9 | Credit the 3.00 without tax of R11. Its tax is -46.5 cents, and Tela sends -0.47 |
+| U4 | Can a credit note change an invoice from an earlier day? | | Issue one the day after |
+| U5 | Are debit notes, discount lines, tax codes, buyers and other ways of paying accepted as Tela sends them? | | One of each, on separate days |
+| U6 | Does a day sign the date it opened, and not the date it closed? | | Open before midnight and close after |
+| U7 | Which counter closes a day without receipts? | 14 | Open a day and close it |
+| U8 | Does the old certificate work until the new one is used? Does renewal work at all? | 16 | `tela renew`, then a normal day. The old certificate needs a separate check |
+| U9 | Does FDMS take receipts that were issued during an outage? | | Disconnect after the day has opened, issue some, and connect again |
+| U10 | Does all this hold for the local API and on Windows? | | A normal day with each |
+
+### Needs a test tool, or something wrong sent on purpose
+
+| ID | Unknown | Question | What it needs |
+|---|---|---|---|
+| U11 | Does sending a receipt again return the first answer, and does that repeat its validation errors? | 13 | Sending the saved request twice, for a clean receipt and for one with errors |
+| U12 | How big a difference in tax or totals is allowed? | 9 | Receipts one cent out, then two |
+| U13 | Are raw ECDSA signatures refused? | 1 | One receipt with a raw signature |
+| U14 | How far ahead can a receipt be dated? | 19 | Receipts with later and later dates |
+| U15 | Must a buyer's TIN have ten digits? | 12 | A receipt with a shorter TIN, which `core` refuses now |
+| U16 | Can a note use a tax rate that has ended? | 11 | A rate that ended after the invoice, so perhaps an answer from ZIMRA instead |
+| U17 | Are taxes sorted by ID or by rate? | | A device whose tax with the higher ID has the lower rate |
+
+## Adding to this
+
+- **Only FDMS's own answer counts.** A passing test or an answer from the fake FDMS doesn't.
+- Say when it was, what was sent and what came back. Say what it doesn't show, and whether another way of doing it would have given the same bytes.
+- Move an item out of "Not proven yet" only when its own question is answered. If FDMS refuses something, record that too, with the code.
+- If something here turns out to be wrong, correct it and say what changed. Don't delete it quietly.
+- If it answers an open question, update section 13 of the design as well.
+- **Leave out** device numbers, serials, taxpayer and buyer details, receipt links, verification codes, hashes and signatures. A signing text has the device number in it.

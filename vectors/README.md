@@ -7,7 +7,7 @@ Data for checking an FDMS signing implementation in any language. Amounts and pe
 | `receipts.json` | Published data that follows the documented rules. An implementation must match all of it. |
 | `zimra-samples-with-errors.json` | Samples in ZIMRA's spec whose published hash does **not** follow the documented rules. An implementation must match none of them. |
 
-There is no fiscal day vector yet. Both of ZIMRA's fiscal day samples contain errors, and we have no accepted day of our own.
+There is no fiscal day vector yet. Both of ZIMRA's fiscal day samples contain errors. FDMS has closed three days of our own, but their signing texts have the device's number in them, so they aren't published. [What Tela has seen FDMS do](../docs/fdms-behaviour.md) says what they showed.
 
 ## Where each vector came from
 

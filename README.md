@@ -13,9 +13,9 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 `crates/core` is a Rust library with no network, disk or clock. It covers:
 
 - receipt signing strings, hashes and the chain between receipts
-- tax and totals, and a check against FDMS's rules before a receipt takes a number (**provisional**: how FDMS rounds is not confirmed)
+- tax and totals, and a check against FDMS's rules before a receipt takes a number (**provisional**: FDMS accepts how Tela rounds, but how big a difference it allows isn't known)
 - fiscal counters, derived from receipts
-- fiscal day signing strings and hashes (**provisional** for a day with both several currencies and several taxes)
+- fiscal day signing strings and hashes
 - receipt dates that are always later than the last, as FDMS requires
 - ECDSA P-256 and RSA 2048 signatures, each checked before use
 - QR code text and the printed verification code
@@ -63,7 +63,7 @@ cargo run -p tela-fiscal -- test-day --device 123
 
 `crates/ffi` has a small Android app that signs a made-up receipt without a connection and compares its hash with a computer's. [Its README](crates/ffi/android-check/README.md) says how to run it.
 
-[DESIGN.md](DESIGN.md) has the full plan and the open questions. [`vectors/`](vectors/README.md) has test data that any language can use, including which of ZIMRA's published samples are wrong and why.
+[DESIGN.md](DESIGN.md) has the full plan and the open questions. [What Tela has seen FDMS do](docs/fdms-behaviour.md) lists what is proven on ZIMRA's test system, and what isn't yet. [`vectors/`](vectors/README.md) has test data that any language can use, including which of ZIMRA's published samples are wrong and why.
 
 ## Build and test
 
