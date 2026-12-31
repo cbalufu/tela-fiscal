@@ -12,11 +12,12 @@ use tela_fiscal_engine::{
     SystemClock,
 };
 
+use crate::api::{self, KeyFiles, key_file};
 use crate::files::{self, make_private};
-use crate::service::{Service, Settings};
-use crate::setup::{self, Ready, key_file};
 use crate::terminal::Person;
 use crate::test_day::{self, close, send_all};
+use tela_fiscal_service::setup::{self, Ready};
+use tela_fiscal_service::{Service, Settings};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -357,7 +358,7 @@ fn submit(
 ) -> Result {
     let json = std::fs::read(options.need("file")?)
         .map_err(|error| format!("the receipt file can't be read: {error}"))?;
-    let receipt = crate::json::new_receipt(&json)?;
+    let receipt = tela_fiscal_service::new_receipt(files::without_mark(&json))?;
     let (_engine, ready) = open(options, person, server)?;
     ready.device.ask_clock(&ready.connection);
     // An invoice number is never used twice, so it can serve as the key.
@@ -454,11 +455,13 @@ fn serve(
         Some(path) => files::passphrase(Path::new(path), &folder)?,
         None => person.ask_secret("Passphrase of the devices' keys")?,
     };
+    let token = files::token(&folder)?;
     let settings = Settings {
-        token: files::token(&folder)?,
-        folder: folder.clone(),
         server: server(Environment::Test),
-        passphrase,
+        keys: Box::new(KeyFiles {
+            folder: folder.clone(),
+            passphrase,
+        }),
         log: Arc::new(|text| eprintln!("tela: {text}")),
     };
     let (service, stopped) = Service::start(engine, settings)?;
@@ -467,7 +470,7 @@ fn serve(
          the token in {}.",
         files::token_file(&folder).display()
     ));
-    std::thread::Builder::new().spawn(move || service.listen(&listener))?;
+    std::thread::Builder::new().spawn(move || api::listen(service, &listener, token))?;
     let why = stopped.recv()?;
     Err(format!("{why}. Start Tela again").into())
 }

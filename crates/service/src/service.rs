@@ -1,30 +1,27 @@
-//! The local HTTP API, and sending receipts in the background.
+//! Answering calls about devices, and sending their receipts in the background.
 
 use std::collections::BTreeMap;
-use std::net::TcpListener;
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use subtle::ConstantTimeEq;
 use tela_fiscal_engine::core::{
     DeviceId, FiscalDayNo, KeyAlgorithm, KeyProtection, LocalDateTime, ReceiptGlobalNo, Signer,
 };
 use tela_fiscal_engine::{
     ActivationKey, Clock, Closing, DeviceModel, Engine, EngineError, Environment, IdempotencyKey,
-    Registrar, Registration, SavedReceipt, Sent, Server, SoftwareKey, SystemClock,
+    Registrar, Registration, SavedReceipt, Sent, Server, SystemClock,
 };
 use zeroize::Zeroizing;
 
-use crate::http::{self, Request, Response};
 use crate::json::{Config, Issued, new_receipt};
 use crate::problem::{ApiError, Code};
-use crate::setup::{self, Ready, key_file};
+use crate::setup::{self, Ready};
 
-type Result<T> = std::result::Result<T, ApiError>;
+/// Or the refusal to answer with.
+pub type Result<T> = std::result::Result<T, ApiError>;
 
 /// How long to wait after a failed call to FDMS. It doubles up to the longest.
 const FIRST_PAUSE: Duration = Duration::from_secs(2);
@@ -34,20 +31,51 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 const WATCH: Duration = Duration::from_secs(60);
 
 /// Where messages for the operator go. They never hold buyer details or keys.
-pub(crate) type Log = Arc<dyn Fn(&str) + Send + Sync>;
+pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// What the service is started with.
-pub(crate) struct Settings {
-    pub(crate) folder: PathBuf,
-    pub(crate) server: Server,
-    pub(crate) token: Zeroizing<String>,
-    /// Opens the keys of all its devices, and protects those of new ones.
-    pub(crate) passphrase: Zeroizing<String>,
-    pub(crate) log: Log,
+pub struct Settings {
+    /// Where FDMS is.
+    pub server: Server,
+    /// Where the devices' keys are.
+    pub keys: Box<dyn Keys>,
+    /// Where messages for the operator go.
+    pub log: Log,
+}
+
+/// Where the signing keys of devices are kept.
+pub trait Keys: Send + Sync {
+    /// The device's key, or `None` if it has none.
+    fn open(&self, device: DeviceId) -> Result<Option<Arc<dyn Signer>>>;
+
+    /// Makes a key for a device. It must be saved before this returns, and must
+    /// never replace another.
+    fn create(&self, device: DeviceId) -> Result<Arc<dyn Signer>>;
+}
+
+/// One call. It is the same whether it arrives over HTTP or from inside an app.
+pub struct Call<'a> {
+    /// Such as `POST`.
+    pub method: &'a str,
+    /// An address from the OpenAPI file, with its numbers filled in.
+    pub path: &'a str,
+    /// What HTTP sends as the `Idempotency-Key` header.
+    pub idempotency_key: Option<&'a str>,
+    /// JSON, or nothing.
+    pub body: &'a [u8],
+}
+
+/// What to answer. The body is always JSON.
+#[derive(Debug)]
+pub struct Answer {
+    /// The HTTP status.
+    pub status: u16,
+    /// The answer, or a [`Code`] with a message.
+    pub body: Value,
 }
 
 /// The running service.
-pub(crate) struct Service {
+pub struct Service {
     engine: Engine,
     settings: Settings,
     /// A device that couldn't be opened has the reason in its place.
@@ -74,7 +102,7 @@ struct Sending {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Action {
+enum Action {
     Health,
     Register,
     Status,
@@ -86,8 +114,7 @@ pub(crate) enum Action {
     SendAgain,
 }
 
-/// Every address, as it is written in the OpenAPI file.
-pub(crate) const ROUTES: [(&str, &str, Action); 9] = [
+const ROUTES: [(&str, &str, Action); 9] = [
     ("GET", "/v1/health", Action::Health),
     ("POST", "/v1/devices", Action::Register),
     ("GET", "/v1/devices/{deviceId}/status", Action::Status),
@@ -132,11 +159,16 @@ impl<'de> Deserialize<'de> for Zeroized {
     }
 }
 
+/// The method and address of every call, as they are written in the OpenAPI file.
+pub fn addresses() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ROUTES.iter().map(|(method, path, _)| (*method, *path))
+}
+
 impl Service {
-    /// Opens every device in the folder. One that can't be opened doesn't stop
+    /// Opens every device in the database. One that can't be opened doesn't stop
     /// the others, but with none at all there is no point in starting. The
     /// receiver gets a message if the service has to be restarted.
-    pub(crate) fn start(
+    pub fn start(
         engine: Engine,
         settings: Settings,
     ) -> std::result::Result<(Arc<Self>, Receiver<String>), Box<dyn std::error::Error>> {
@@ -200,11 +232,10 @@ impl Service {
                 "this version only works with ZIMRA's test system",
             ));
         }
-        let signer = SoftwareKey::open(
-            &key_file(&self.settings.folder, id),
-            &self.settings.passphrase,
-        )?;
-        match setup::open(&self.engine, &self.settings.server, id, Arc::new(signer)) {
+        let signer = self.settings.keys.open(id)?.ok_or_else(|| {
+            ApiError::new(Code::KeyFileUnusable, "the device's signing key is missing")
+        })?;
+        match setup::open(&self.engine, &self.settings.server, id, signer) {
             Ok(ready) => self.run(ready),
             Err(EngineError::UnknownDevice(_)) => {
                 unfinished();
@@ -240,23 +271,20 @@ impl Service {
         devices.values().flatten().cloned().collect()
     }
 
-    /// Answers calls until the process ends.
-    pub(crate) fn listen(self: Arc<Self>, listener: &TcpListener) -> std::io::Result<()> {
-        let port = listener.local_addr()?.port();
-        http::serve(listener, move |request, reply| {
-            let (response, fatal) = match self.answer(request, port) {
-                Ok(response) => (response, None),
-                Err(error) => {
-                    let fatal = error.is_fatal().then(|| error.message.clone());
-                    (error.into(), fatal)
-                }
-            };
-            reply(response);
-            if let Some(why) = fatal {
-                self.stop(why);
+    /// Answers one call. `reply` gets the answer first. Then, if the engine has
+    /// to be opened again, the receiver from [`Service::start`] gets a message.
+    pub fn answer(self: &Arc<Self>, call: &Call<'_>, reply: impl FnOnce(Answer)) {
+        let (answer, fatal) = match self.act(call) {
+            Ok(answer) => (answer, None),
+            Err(error) => {
+                let fatal = error.is_fatal().then(|| error.message.clone());
+                (error.into(), fatal)
             }
-        });
-        Ok(())
+        };
+        reply(answer);
+        if let Some(why) = fatal {
+            self.stop(why);
+        }
     }
 
     fn stop(&self, why: String) {
@@ -268,13 +296,12 @@ impl Service {
         (self.settings.log)(text);
     }
 
-    fn answer(self: &Arc<Self>, request: &Request, port: u16) -> Result<Response> {
-        self.admit(request, port)?;
-        let (action, numbers) = route(&request.method, &request.path)?;
-        let ok = |body: Value| Response { status: 200, body };
+    fn act(self: &Arc<Self>, call: &Call<'_>) -> Result<Answer> {
+        let (action, numbers) = route(call.method, call.path)?;
+        let ok = |body: Value| Answer { status: 200, body };
         match action {
             Action::Health => return Ok(ok(health())),
-            Action::Register => return self.register(&request.body).map(ok),
+            Action::Register => return self.register(call.body).map(ok),
             _ => {}
         }
         let mut numbers = numbers.into_iter();
@@ -300,11 +327,11 @@ impl Service {
             }
             Action::CloseDay => device.close_day(),
             Action::Submit => {
-                let key: IdempotencyKey = request
-                    .header("idempotency-key")
+                let key: IdempotencyKey = call
+                    .idempotency_key
                     .ok_or(Code::IdempotencyKeyMissing)?
                     .parse()?;
-                let receipt = new_receipt(&request.body)?;
+                let receipt = new_receipt(call.body)?;
                 device.ready.device.check_clock(&device.ready.connection);
                 let saved = device.ready.device.submit(&key, &receipt)?;
                 device.wake();
@@ -317,32 +344,6 @@ impl Service {
                 device.wake();
                 device.receipt(no).map(ok)
             }
-        }
-    }
-
-    /// Lets in only programs that have the token, and never a web page.
-    fn admit(&self, request: &Request, port: u16) -> Result<()> {
-        // A web page can point a name of its own at this machine, but the
-        // browser still sends that name.
-        let host = request.header("host").unwrap_or_default();
-        let (name, given) = host.rsplit_once(':').unwrap_or((host, "80"));
-        let here = name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost");
-        if !here || given.parse() != Ok(port) {
-            return Err(Code::HostNotAllowed.into());
-        }
-        if request.header("origin").is_some() {
-            return Err(Code::OriginNotAllowed.into());
-        }
-        let token = request
-            .header("authorization")
-            .and_then(|value| value.split_once(' '))
-            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, token)| token.trim())
-            .unwrap_or_default();
-        if bool::from(token.as_bytes().ct_eq(self.settings.token.as_bytes())) {
-            Ok(())
-        } else {
-            Err(Code::Unauthorized.into())
         }
     }
 
@@ -381,22 +382,24 @@ impl Service {
         if self.device(id).is_ok() {
             return Err(Code::DeviceExists.into());
         }
-        let (server, path) = (&self.settings.server, key_file(&self.settings.folder, id));
+        let (server, keys) = (&self.settings.server, &self.settings.keys);
+        // From before, if an attempt failed. FDMS may have tied the device to it.
+        let kept = keys.open(id)?;
         // Without its key, a device can only be registered again with a new one.
-        if self.engine.certificate(id)?.is_some() && path.exists() {
+        if let Some(signer) = &kept
+            && self.engine.certificate(id)?.is_some()
+        {
             // Registered before, but something stopped it from finishing.
             let (saved, certificate) = setup::registered(&self.engine, id)?;
             let saved = setup::with_model(saved, &registration);
-            let signer: Arc<dyn Signer> =
-                Arc::new(SoftwareKey::open(&path, &self.settings.passphrase)?);
             let connection = tela_fiscal_engine::Connection::to_server(
                 server,
                 &saved,
                 &certificate,
-                Arc::clone(&signer),
+                Arc::clone(signer),
             )?;
             if setup::still_accepted(&connection, id)? {
-                let status = self.finish(&saved, certificate, signer, last_used)?;
+                let status = self.finish(&saved, certificate, Arc::clone(signer), last_used)?;
                 self.engine.save_registration(&saved)?;
                 return Ok(status);
             }
@@ -410,12 +413,10 @@ impl Service {
                 json!({"name": taxpayer.name, "tin": taxpayer.tin, "branch": taxpayer.branch}),
             ));
         }
-        let signer: Arc<dyn Signer> = Arc::new(if path.exists() {
-            // From an attempt that failed. FDMS may have tied the device to it.
-            SoftwareKey::open(&path, &self.settings.passphrase)?
-        } else {
-            SoftwareKey::create(&path, &self.settings.passphrase)?
-        });
+        let signer = match kept {
+            Some(signer) => signer,
+            None => keys.create(id)?,
+        };
         let certificate = self
             .engine
             .register(&registrar, &activation, signer.as_ref())?;
@@ -445,7 +446,7 @@ impl Service {
     }
 
     /// Tells the operator, once for each day, that it has to be closed soon.
-    pub(crate) fn warn(&self, now: LocalDateTime, warned: &mut BTreeMap<DeviceId, FiscalDayNo>) {
+    pub fn warn(&self, now: LocalDateTime, warned: &mut BTreeMap<DeviceId, FiscalDayNo>) {
         for running in self.running() {
             let device = &running.ready.device;
             // The calls that use the device report a database that fails.
@@ -582,17 +583,17 @@ impl Running {
         Ok(json!({"fiscalDayNo": day.day_no.get(), "openedAt": day.opened_at.to_string()}))
     }
 
-    fn close_day(&self) -> Result<Response> {
+    fn close_day(&self) -> Result<Answer> {
         let closing = self.ready.device.close_day(&self.ready.connection);
         if matches!(closing, Err(EngineError::NotAllSent)) {
             self.wake();
         }
         match closing? {
-            Closing::InProgress => Ok(Response {
+            Closing::InProgress => Ok(Answer {
                 status: 202,
                 body: json!({"state": "close_initiated"}),
             }),
-            Closing::Closed(day) => Ok(Response {
+            Closing::Closed(day) => Ok(Answer {
                 status: 200,
                 body: json!({"state": "closed", "fiscalDayNo": day.get()}),
             }),

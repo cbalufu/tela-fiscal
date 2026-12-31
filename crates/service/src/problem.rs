@@ -6,23 +6,26 @@ use serde_json::{Value, json};
 use tela_fiscal_engine::core::{InvalidValue, Problems};
 use tela_fiscal_engine::{EngineError, KeyFileError};
 
-use crate::http::Response;
+use crate::service::Answer;
 
 macro_rules! codes {
     ($($variant:ident $name:literal $status:literal $message:literal,)*) => {
         /// Every `code` that the API can answer with. Released ones never change.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub(crate) enum Code { $($variant),* }
+        #[allow(missing_docs)]
+        pub enum Code { $($variant),* }
 
         impl Code {
-            #[cfg(test)]
-            pub(crate) const ALL: &[Self] = &[$(Self::$variant),*];
+            /// All of them, to compare with the OpenAPI file.
+            pub const ALL: &[Self] = &[$(Self::$variant),*];
 
-            pub(crate) const fn as_str(self) -> &'static str {
+            /// The name that programs see.
+            pub const fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => $name),* }
             }
 
-            pub(crate) const fn status(self) -> u16 {
+            /// The HTTP status that goes with it.
+            pub const fn status(self) -> u16 {
                 match self { $(Self::$variant => $status),* }
             }
 
@@ -85,15 +88,18 @@ codes! {
 
 /// One refusal.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ApiError {
-    pub(crate) code: Code,
-    pub(crate) message: String,
+pub struct ApiError {
+    /// What programs go by.
+    pub code: Code,
+    /// What people read.
+    pub message: String,
     /// More fields for the answer, such as the FDMS rule.
-    pub(crate) details: Vec<(&'static str, Value)>,
+    pub details: Vec<(&'static str, Value)>,
 }
 
 impl ApiError {
-    pub(crate) fn new(code: Code, message: impl Into<String>) -> Self {
+    /// A refusal with its own message.
+    pub fn new(code: Code, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -101,17 +107,19 @@ impl ApiError {
         }
     }
 
-    pub(crate) fn with(mut self, name: &'static str, value: Value) -> Self {
+    /// Adds a field to the answer.
+    pub fn with(mut self, name: &'static str, value: Value) -> Self {
         self.details.push((name, value));
         self
     }
 
     /// Whether the engine has to be opened again before anything else works.
-    pub(crate) fn is_fatal(&self) -> bool {
+    pub fn is_fatal(&self) -> bool {
         self.code == Code::RestartNeeded
     }
 
-    pub(crate) fn to_json(&self) -> Value {
+    /// The body of the answer.
+    pub fn to_json(&self) -> Value {
         let mut body = json!({"code": self.code.as_str(), "message": self.message});
         for (name, value) in &self.details {
             if let Some(body) = body.as_object_mut() {
@@ -128,7 +136,7 @@ impl From<Code> for ApiError {
     }
 }
 
-impl From<ApiError> for Response {
+impl From<ApiError> for Answer {
     fn from(error: ApiError) -> Self {
         Self {
             status: error.code.status(),

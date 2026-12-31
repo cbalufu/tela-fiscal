@@ -70,7 +70,7 @@ def main(target, folder):
         program: built.read_bytes(),
         # Every computer can open a .txt file.
         "GETTING-STARTED.txt": (ROOT / "docs/getting-started.md").read_bytes(),
-        "openapi.json": (ROOT / "crates/server/openapi.json").read_bytes(),
+        "openapi.json": (ROOT / "crates/service/openapi.json").read_bytes(),
         "LICENSE.txt": (ROOT / "LICENSE").read_bytes(),
         "THIRD-PARTY-LICENCES.txt": licences(target).encode("utf-8"),
         "RUST-LICENCES.html": rust.read_bytes(),

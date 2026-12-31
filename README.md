@@ -49,7 +49,7 @@ curl http://127.0.0.1:8437/v1/devices/123/receipts \
   }'
 ```
 
-The answer has the QR code text and the verification code to print. `GET /v1/devices/123/config` gives the tax IDs and rates to choose from, and the seller's details for the receipt. [`openapi.json`](crates/server/openapi.json) describes every call.
+The answer has the QR code text and the verification code to print. `GET /v1/devices/123/config` gives the tax IDs and rates to choose from, and the seller's details for the receipt. [`openapi.json`](crates/service/openapi.json) describes every call.
 
 The same can be done by hand. `tela help` lists all the commands:
 

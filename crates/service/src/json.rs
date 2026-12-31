@@ -9,7 +9,6 @@ use tela_fiscal_engine::core::{
 };
 use tela_fiscal_engine::{Change, ConfigInUse, NewReceipt, NewReceiptKind, SavedReceipt};
 
-use crate::files::without_mark;
 use crate::problem::{ApiError, Code};
 
 type Result<T> = core::result::Result<T, ApiError>;
@@ -86,8 +85,8 @@ fn read_some<T: FromStr<Err = InvalidValue>>(
 }
 
 /// Reads a receipt to issue. Whether FDMS would take it is checked later.
-pub(crate) fn new_receipt(json: &[u8]) -> Result<NewReceipt> {
-    let receipt: Receipt = serde_json::from_slice(without_mark(json))
+pub fn new_receipt(json: &[u8]) -> Result<NewReceipt> {
+    let receipt: Receipt = serde_json::from_slice(json)
         .map_err(|error| ApiError::new(Code::InvalidJson, error.to_string()))?;
     let kind = match (
         read("type", &receipt.kind)?,
@@ -191,7 +190,7 @@ fn new_line(line: &Line, no: usize) -> Result<ReceiptLine> {
 /// A saved receipt, with everything that has to be printed.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Issued {
+pub struct Issued {
     state: &'static str,
     fiscal_day_no: u32,
     receipt_counter: u32,
@@ -277,7 +276,7 @@ impl From<&SavedReceipt> for Issued {
 /// FDMS didn't send is left out.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Config {
+pub struct Config {
     device_id: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     device_serial_no: Option<String>,
@@ -335,7 +334,7 @@ struct ListedTax {
 }
 
 impl Config {
-    pub(crate) fn new(device: DeviceId, in_use: ConfigInUse) -> Self {
+    pub fn new(device: DeviceId, in_use: ConfigInUse) -> Self {
         let ConfigInUse { day_no, config } = in_use;
         let seller = config.seller;
         let address = seller.address;

@@ -10,10 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::problem::{ApiError, Code};
+use tela_fiscal_service::{Answer, ApiError, Code};
 
 const MOST_CONNECTIONS: usize = 64;
 const MOST_HEADERS: usize = 64;
@@ -55,15 +54,8 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     found.map(|(_, value)| value.as_str())
 }
 
-/// What to answer. The body is always JSON.
-#[derive(Debug)]
-pub(crate) struct Response {
-    pub(crate) status: u16,
-    pub(crate) body: Value,
-}
-
 /// Does the replying.
-pub(crate) type Reply<'a> = &'a mut dyn FnMut(Response);
+pub(crate) type Reply<'a> = &'a mut dyn FnMut(Answer);
 
 /// Answers requests for as long as the process runs. `handler` gets a way to
 /// reply, so that it can do something after the reply is on its way.
@@ -128,7 +120,7 @@ fn connection(stream: &TcpStream, handler: &dyn Fn(&Request, Reply<'_>)) -> io::
 }
 
 /// Sends the answer, and waits a moment for the other side to take it.
-fn write(stream: &TcpStream, response: &Response) -> io::Result<()> {
+fn write(stream: &TcpStream, response: &Answer) -> io::Result<()> {
     send(stream, response)?;
     // Closing with bytes unread can make the other side lose the answer.
     let mut last = Incoming {
@@ -141,7 +133,7 @@ fn write(stream: &TcpStream, response: &Response) -> io::Result<()> {
     Ok(())
 }
 
-fn send(mut stream: &TcpStream, response: &Response) -> io::Result<()> {
+fn send(mut stream: &TcpStream, response: &Answer) -> io::Result<()> {
     stream.set_write_timeout(Some(WRITE_TIME))?;
     let body = response.body.to_string();
     let ask = if response.status == 401 {

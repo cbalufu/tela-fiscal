@@ -1456,6 +1456,7 @@ dependencies = [
  "serde_json",
  "subtle",
  "tela-fiscal-engine",
+ "tela-fiscal-service",
  "zeroize",
 ]
 
@@ -1507,6 +1508,16 @@ dependencies = [
  "jni",
  "sha2",
  "tela-fiscal-engine",
+]
+
+[[package]]
+name = "tela-fiscal-service"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tela-fiscal-engine",
+ "zeroize",
 ]
 
 [[package]]
