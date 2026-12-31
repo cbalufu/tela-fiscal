@@ -67,9 +67,35 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  # Runs every time, so that a mistake shows before anyone wants a release.
+  check:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+          # Or it unpacks the .zip.
+          skip-decompress: true
+      - name: Check that both downloads are there
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          cd dist
+          sha256sum "tela-$version-test-only-linux-x86_64.tar.gz" \
+                    "tela-$version-test-only-windows-x86_64.zip" > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/SHA256SUMS
+          archive: false
+          retention-days: 3
+
   draft:
     if: inputs.draft && github.ref == 'refs/heads/main'
-    needs: build
+    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -82,24 +108,21 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Check that everything is ready
+          skip-decompress: true
+      - name: Make the draft
         run: |
           if grep -n 'FILL IN' packaging/release-notes.md; then
             echo "::error::The release notes aren't finished. See docs/releasing.md."
             exit 1
           fi
-          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          ls "dist/tela-$version-test-only-linux-x86_64.tar.gz" \
-             "dist/tela-$version-test-only-windows-x86_64.zip"
+          (cd dist && sha256sum --check SHA256SUMS)
+          tag=v$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
           # Drafts are in this list too.
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > /tmp/releases
-          if grep -Fx "v$version" /tmp/releases; then
-            echo "::error::There is a release or a draft of v$version already."
+          if grep -Fx "$tag" /tmp/releases; then
+            echo "::error::There is a release or a draft of $tag already."
             exit 1
           fi
-          echo "TAG=v$version" >> "$GITHUB_ENV"
-          cd dist && sha256sum tela-* > SHA256SUMS && cat SHA256SUMS
-      - run: |
-          gh release create "$TAG" --target "$GITHUB_SHA" --draft --prerelease \
-            --title "Tela $TAG, for ZIMRA's test system only" \
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease \
+            --title "Tela $tag, for ZIMRA's test system only" \
             --notes-file packaging/release-notes.md dist/*
