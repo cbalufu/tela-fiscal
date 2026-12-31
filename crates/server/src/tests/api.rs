@@ -12,7 +12,7 @@ use tela_fiscal_engine::Engine;
 use super::*;
 use crate::api::{self, KeyFiles};
 use crate::files;
-use tela_fiscal_service::{Code, Service, Settings, addresses};
+use tela_fiscal_service::{Call, Code, Service, Settings, addresses};
 
 const TIN: &str = "1234567890";
 
@@ -70,6 +70,39 @@ fn pattern(path: &str) -> String {
     parts.join("/")
 }
 
+fn start(rig: &Rig, log: impl Fn(&str) + Send + Sync + 'static) -> Result<Arc<Service>> {
+    let settings = Settings {
+        server: Server::stand_in(rig.fdms.address(), rig.fdms.root()).ok_or("no server")?,
+        keys: Box::new(KeyFiles {
+            folder: rig.folder.clone(),
+            passphrase: Zeroizing::new(PASSPHRASE.to_owned()),
+        }),
+        log: Arc::new(log),
+    };
+    let engine = Engine::open(rig.folder.join("tela.db"))?;
+    Ok(Service::start(engine, settings)?.0)
+}
+
+/// A call as an app makes it, without HTTP.
+fn ask(
+    service: &Arc<Service>,
+    path: &str,
+    key: Option<&str>,
+    body: &Value,
+) -> Result<(u16, Value)> {
+    let method = if body.is_null() { "GET" } else { "POST" };
+    let body = body.to_string();
+    let call = Call {
+        method,
+        path,
+        idempotency_key: key,
+        body: body.as_bytes(),
+    };
+    let mut answer = None;
+    service.answer(&call, |given| answer = Some((given.status, given.body)));
+    answer.ok_or_else(|| "no answer".into())
+}
+
 struct Api {
     port: u16,
     token: String,
@@ -83,20 +116,11 @@ impl Api {
         let token = files::token(&rig.folder)?;
         let log = Arc::new(Mutex::new(String::new()));
         let kept = Arc::clone(&log);
-        let settings = Settings {
-            server: Server::stand_in(rig.fdms.address(), rig.fdms.root()).ok_or("no server")?,
-            keys: Box::new(KeyFiles {
-                folder: rig.folder.clone(),
-                passphrase: Zeroizing::new(PASSPHRASE.to_owned()),
-            }),
-            log: Arc::new(move |text| {
-                if let Ok(mut log) = kept.lock() {
-                    log.push_str(text);
-                }
-            }),
-        };
-        let engine = Engine::open(rig.folder.join("tela.db"))?;
-        let (service, _) = Service::start(engine, settings)?;
+        let service = start(rig, move |text| {
+            if let Ok(mut log) = kept.lock() {
+                log.push_str(text);
+            }
+        })?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         let (listening, its_token) = (Arc::clone(&service), token.clone());
@@ -761,5 +785,63 @@ fn the_api_test_day_stops_at_the_first_fault() -> Result {
     assert!(!ok && screen.contains(marked), "{screen}");
     assert_eq!(rig.fake.receipts().len(), 1);
     assert!(!rig.fake.calls().iter().any(|call| call.contains("Close")));
+    Ok(())
+}
+
+#[test]
+fn an_app_can_close_tela_and_open_it_again() -> Result {
+    let rig = Rig::new()?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    let service = start(&rig, |_| {})?;
+    assert_eq!(
+        ask(&service, "/v1/devices/321/days", None, &json!({}))?.0,
+        200
+    );
+    // FDMS is away, so the receipt has to wait.
+    for _ in 0..2 {
+        rig.fake.fail_after(0, Fault::Refused(503, ""));
+    }
+    let path = "/v1/devices/321/receipts";
+    let (status, first) = ask(&service, path, Some("a"), &sale("INV-1"))?;
+    assert_eq!(status, 200, "{first}");
+    service.close();
+    // Its threads are gone. They would keep the database from being opened again.
+    assert_eq!(Arc::strong_count(&service), 1);
+    drop(service);
+    assert!(rig.fake.receipts().is_empty());
+
+    let service = start(&rig, |_| {})?;
+    let (_, again) = ask(&service, path, Some("a"), &sale("INV-1"))?;
+    assert_eq!(again["qrUrl"], first["qrUrl"]);
+    for _ in 0..200 {
+        if !rig.fake.receipts().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    service.close();
+    assert_eq!(rig.fake.receipts().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_device_that_lost_its_key_can_be_registered_again() -> Result {
+    let rig = Rig::new()?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    // As when an app's data is cleared, or its phone replaced.
+    std::fs::remove_file(rig.folder.join("device-321.key"))?;
+    let service = start(&rig, |_| {})?;
+    let why = service.nothing_works().unwrap_or_default();
+    assert!(why.contains("signing key is missing"), "{why}");
+
+    rig.fdms.reset_activation();
+    let device = json!({
+        "deviceId": 321, "serialNo": "SN-1", "modelName": "Server", "modelVersion": "v1",
+        "activationKey": KEY, "taxpayerTin": TIN,
+    });
+    let (status, answer) = ask(&service, "/v1/devices", None, &device)?;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(service.nothing_works(), None);
+    service.close();
     Ok(())
 }

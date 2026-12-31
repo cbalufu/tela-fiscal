@@ -67,7 +67,7 @@ impl Signer for KeystoreKey {
 }
 
 /// The error without Java's stack trace, which runs over many lines.
-fn explained(error: jni::errors::Error) -> String {
+pub(crate) fn explained(error: jni::errors::Error) -> String {
     match error {
         jni::errors::Error::CaughtJavaException { name, msg, .. } => format!("{name}: {msg}"),
         error => error.to_string(),

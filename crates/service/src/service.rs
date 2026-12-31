@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -82,8 +83,18 @@ pub struct Service {
     devices: RwLock<BTreeMap<DeviceId, Result<Arc<Running>>>>,
     /// Held while registering, so that two calls can't use one key.
     registering: Mutex<()>,
-    /// Tells the main thread to stop the process.
+    /// Tells whoever started the service that it has to be started again.
     stop: Sender<String>,
+    background: Mutex<Background>,
+    closing: Condvar,
+}
+
+/// The threads that work without being called.
+#[derive(Default)]
+struct Background {
+    /// They have to finish, and no more can start.
+    closing: bool,
+    threads: Vec<JoinHandle<()>>,
 }
 
 /// One device, with a thread that sends its queue.
@@ -166,8 +177,8 @@ pub fn addresses() -> impl Iterator<Item = (&'static str, &'static str)> {
 
 impl Service {
     /// Opens every device in the database. One that can't be opened doesn't stop
-    /// the others, but with none at all there is no point in starting. The
-    /// receiver gets a message if the service has to be restarted.
+    /// the others, or the service: see [`Service::nothing_works`]. The receiver
+    /// gets a message if the service has to be closed and started again.
     pub fn start(
         engine: Engine,
         settings: Settings,
@@ -179,10 +190,20 @@ impl Service {
             devices: RwLock::default(),
             registering: Mutex::default(),
             stop,
+            background: Mutex::default(),
+            closing: Condvar::new(),
         });
-        let mut failed = None;
-        for id in service.engine.registered()? {
-            let Err(mut error) = service.open(id) else {
+        if let Err(error) = service.open_all() {
+            // Some devices may be running already.
+            service.close();
+            return Err(error);
+        }
+        Ok((service, stopped))
+    }
+
+    fn open_all(self: &Arc<Self>) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        for id in self.engine.registered()? {
+            let Err(mut error) = self.open(id) else {
                 continue;
             };
             let why = format!("device {id} can't be opened: {error}");
@@ -190,26 +211,81 @@ impl Service {
                 return Err(why.into());
             }
             error.message = format!("{why}. Fix that, then start Tela again");
-            service.log(&error.message);
-            service.put(id, Err(error));
-            failed.get_or_insert(why);
+            self.log(&error.message);
+            self.put(id, Err(error));
         }
-        if let Some(why) = failed
-            && service.running().is_empty()
-        {
-            return Err(why.into());
+        self.start_thread(Self::watch)?;
+        Ok(())
+    }
+
+    /// Why no device can be used, if there are devices but none of them opened.
+    /// They can still be registered again.
+    pub fn nothing_works(&self) -> Option<String> {
+        let devices = self.devices.read().unwrap_or_else(PoisonError::into_inner);
+        if devices.values().any(Result::is_ok) {
+            return None;
         }
-        let watcher = Arc::clone(&service);
-        std::thread::Builder::new().spawn(move || {
-            let mut warned = BTreeMap::new();
-            loop {
-                if let Some(now) = SystemClock.now() {
-                    watcher.warn(now, &mut warned);
-                }
-                std::thread::sleep(WATCH);
+        let mut errors = devices.values().filter_map(|device| device.as_ref().err());
+        errors.next().map(|error| error.message.clone())
+    }
+
+    /// Stops the work in the background, and returns once it has. That can take
+    /// about a minute if a call to FDMS is under way. The database is free for
+    /// another service once the last reference to this one is gone.
+    ///
+    /// Nothing is lost: what wasn't sent stays in the database. [`Settings::log`]
+    /// must not call this, because it may be running on a thread that this waits
+    /// for.
+    pub fn close(&self) {
+        let threads = {
+            let mut background = self.background();
+            background.closing = true;
+            std::mem::take(&mut background.threads)
+        };
+        self.closing.notify_all();
+        for running in self.running() {
+            running.wake();
+        }
+        for thread in threads {
+            // One that crashed has finished too.
+            let _ = thread.join();
+        }
+    }
+
+    fn background(&self) -> MutexGuard<'_, Background> {
+        let background = self.background.lock();
+        background.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn start_thread(
+        self: &Arc<Self>,
+        work: impl FnOnce(&Self) + Send + 'static,
+    ) -> std::io::Result<()> {
+        let mut background = self.background();
+        if background.closing {
+            return Err(std::io::Error::other("Tela is closing"));
+        }
+        let service = Arc::clone(self);
+        let thread = thread::Builder::new().spawn(move || work(&service))?;
+        background.threads.push(thread);
+        Ok(())
+    }
+
+    /// Looks for days that have to be closed soon, until the service closes.
+    fn watch(&self) {
+        let mut warned = BTreeMap::new();
+        loop {
+            if let Some(now) = SystemClock.now() {
+                self.warn(now, &mut warned);
             }
-        })?;
-        Ok((service, stopped))
+            let (background, _) = self
+                .closing
+                .wait_timeout_while(self.background(), WATCH, |background| !background.closing)
+                .unwrap_or_else(PoisonError::into_inner);
+            if background.closing {
+                return;
+            }
+        }
     }
 
     fn open(self: &Arc<Self>, id: DeviceId) -> Result<()> {
@@ -253,9 +329,8 @@ impl Service {
             sending: Mutex::default(),
             changed: Condvar::new(),
         });
-        let (service, sender) = (Arc::clone(self), Arc::clone(&running));
-        std::thread::Builder::new()
-            .spawn(move || service.send(&sender))
+        let sender = Arc::clone(&running);
+        self.start_thread(move |service| service.send(&sender))
             .map_err(|error| ApiError::new(Code::Internal, error.to_string()))?;
         self.put(id, Ok(running));
         Ok(())
@@ -288,7 +363,7 @@ impl Service {
     }
 
     fn stop(&self, why: String) {
-        // Fails only if the process is stopping already.
+        // Fails only if nobody is waiting for it.
         let _ = self.stop.send(why);
     }
 
@@ -488,11 +563,11 @@ impl Service {
         ));
     }
 
-    /// Sends a device's queue, for as long as the process runs.
+    /// Sends a device's queue, until the service closes.
     fn send(&self, running: &Running) {
         let id = running.ready.device.id();
         let mut pause = FIRST_PAUSE;
-        loop {
+        while !self.background().closing {
             let problem = match running.ready.device.send_next(&running.ready.connection) {
                 Ok(Sent::Nothing) => None,
                 Ok(sent) => {

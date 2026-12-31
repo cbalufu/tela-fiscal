@@ -465,6 +465,10 @@ fn serve(
         log: Arc::new(|text| eprintln!("tela: {text}")),
     };
     let (service, stopped) = Service::start(engine, settings)?;
+    if let Some(why) = service.nothing_works() {
+        service.close();
+        return Err(why.into());
+    }
     person.tell(&format!(
         "Tela is ready at http://127.0.0.1:{port}, for ZIMRA's TEST system only.\nPrograms need \
          the token in {}.",

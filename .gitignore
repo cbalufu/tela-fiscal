@@ -2,6 +2,7 @@
 # What the tela command keeps: keys and records.
 /tela-data
 *.key
-/crates/ffi/android-check/build/
+/crates/ffi/android/build/
+/crates/ffi/android/*/build/
 .gradle/
 .kotlin/

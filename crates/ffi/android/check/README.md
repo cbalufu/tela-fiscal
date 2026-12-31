@@ -8,7 +8,7 @@ It asks for no permissions, not even the internet, so it can't contact ZIMRA. It
 
 ## Run it
 
-1. Open the latest [CI run](https://github.com/cbalufu/tela-fiscal/actions/workflows/ci.yml) on the phone, signed in to GitHub, and download `tela-check-debug.apk` from its artifacts.
+1. Open the latest [CI run](https://github.com/cbalufu/tela-fiscal/actions/workflows/ci.yml) on the phone, signed in to GitHub, and download `check-debug.apk` from its artifacts.
 2. Open the file, and let Android install it from the browser.
 3. Turn on airplane mode, open **Tela check** and tap **Sign a receipt**.
 
@@ -22,12 +22,4 @@ Restart the phone and run it again. It has to say `kept from an earlier run`, wi
 
 Each build is signed with a new test key, so uninstall the old one before installing another.
 
-## Build it
-
-Needs Linux, the Android SDK, NDK 28 or later, Gradle 9.6 or later, and Rust with the three Android targets in `build.sh`:
-
-```
-ANDROID_HOME=... ANDROID_NDK_LATEST_HOME=... ./build.sh
-```
-
-`./test.sh` then runs the check twice on a connected phone or an emulator, as CI does.
+[The library's README](../README.md) says how to build it.

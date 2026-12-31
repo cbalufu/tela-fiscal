@@ -1,5 +1,5 @@
 plugins {
-    id("com.android.application") version "9.5.3"
+    id("com.android.application")
 }
 
 android {
@@ -13,7 +13,8 @@ android {
         versionCode = 1
         versionName = "1"
     }
+}
 
-    // Put there by build.sh.
-    sourceSets["main"].jniLibs.directories.add("build/rust")
+dependencies {
+    implementation(project(":tela"))
 }
