@@ -565,7 +565,7 @@ Property that must always hold: **after any crash, timeout or retry, there are n
 4. **Service.** API, SQLite storage, queue, recovery, fake FDMS, crash tests.
 5. **`v0.1` public release.** Test environment only, clearly labelled. [`docs/releasing.md`](docs/releasing.md) says what has to be true first.
 6. **Android**, with Keystore. In four parts:
-   1. Sign with a Keystore key. Done when the Android check passes on a phone, and again after a restart with the same key.
+   1. Sign with a Keystore key. **Passed on 31 December 2026** on a Pixel with Android 17, with the key in its security chip. A run three hours later, in airplane mode, used the same key.
    2. Move what `tela serve` does with a device, apart from HTTP, to where `ffi` can use it too.
    3. The Kotlin library: register, open, submit, close and status, with sending in the background. Tested in an emulator against the fake FDMS.
    4. A test day on ZIMRA's test system from a phone.
