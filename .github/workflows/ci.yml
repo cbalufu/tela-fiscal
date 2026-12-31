@@ -81,6 +81,9 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-30;default;x86_64"
           (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          # Without this, the two tools below look for the emulator in different folders.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd --name check --package "$image"
           "$ANDROID_HOME/emulator/emulator" -avd check -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect &
           timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
