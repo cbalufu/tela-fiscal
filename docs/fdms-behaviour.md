@@ -48,7 +48,8 @@ FDMS accepted all 12 receipts without validation errors, and closed each day wit
 | R10 | tax worked out once on the sum of the lines: 3.33 and 4.44 at 15.5% gave 1.04, where rounding each line gives 1.05 | Day 3 | Whether 1.05 is refused | `tax_is_rounded_once_for_each_tax_not_on_each_line` |
 | R11 | half a cent of tax rounded up: 3.00 without tax at 15.5% is 46.5 cents, sent as 0.47 | Day 3 | Whether 0.46 is refused | `a_whole_test_day_runs_and_can_run_again` |
 | R12 | receipts without a buyer or a tax code | All days | Receipts with them | `receipts_are_numbered_chained_and_queued` |
-| R13 | the QR link, made from the raw signature bytes: ZIMRA's site shows the receipts as valid | The maintainer opened links from the test days on 31 December 2026 | Every one of the 12. Which were opened wasn't recorded | `qr_data_matches_a_published_receipt` |
+| R13 | the QR link, made from the raw signature bytes. ZIMRA's site shows all 12 receipts as valid. With one digit of the code changed, it says that the invoice isn't received yet | The links of all days, opened on 31 December 2026 | | `qr_data_matches_a_published_receipt` |
+| R14 | the link between a credit note and its invoice. ZIMRA's site lists the right credited amount on all five invoices that have a note | The same | | `the_saved_requests_have_the_fields_fdms_lists` |
 
 ### Days
 
