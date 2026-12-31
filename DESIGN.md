@@ -57,7 +57,7 @@ tela-fiscal/
     core/       tela-fiscal-core     pure logic, no network, disk or clock
     engine/     tela-fiscal-engine   storage, queue, FDMS client, recovery
     server/     tela-fiscal          HTTP API and command line
-    ffi/        tela-fiscal-ffi      Android check; Kotlin and Swift bindings (later)
+    ffi/        tela-fiscal-ffi      Android key store and check; Kotlin and Swift bindings (later)
     fake-fdms/                       fake FDMS server for tests
   vectors/                           test data, readable from any language
   DESIGN.md  AGENTS.md  SECURITY.md  CONTRIBUTING.md  LICENSE
@@ -425,6 +425,14 @@ pub trait Signer: Send + Sync {
 - Start renewing a month before expiry with `issueCertificate`, while no fiscal day is open. An expired certificate stops submission.
 - **A certificate is checked before it is saved:** it must be for this device and this key.
 
+**The Android Keystore key** is a P-256 key that the phone makes and never gives out. `KeystoreKey.kt` makes and opens it, and `keystore.rs` lets the engine sign with it.
+
+- It goes in the phone's security chip (StrongBox) if there is one that can make the key and sign with it, or else in the secure part of the main processor. A phone with neither keeps it in Android itself, and Tela then reports `Software`.
+- It may only sign, and only what is already hashed, because Tela hashes once by itself.
+- A new key is tried out before it is used, so a key that can't sign doesn't cost an activation key. Making one never replaces another. The Keystore would.
+- It doesn't ask for a fingerprint or an unlocked screen, because receipts are also sent in the background.
+- **Uninstalling the app or clearing its data deletes it**, and it can't be moved to another phone. That is a lost key, as below. Tela's database must not be in Android's own backups either: a restored copy would have old records and no key.
+
 ### Registering
 
 1. `verifyTaxpayerInformation` shows who the device belongs to. It doesn't use up the activation key, so a wrong number is found here.
@@ -525,6 +533,7 @@ tela serve
 | Crash safety | Kill the process at every step of 8.1, restart, and check the chain |
 | Real FDMS | Manual run against the test environment before each release |
 | Platforms | Same vectors on Windows, Linux and Android |
+| Android Keystore | The Android check in an emulator, on every pull request. Emulators have no secure hardware, so a real phone before each release |
 
 ### Proofs
 
@@ -555,7 +564,11 @@ Property that must always hold: **after any crash, timeout or retry, there are n
 3. **Test environment.** Register, open, submit an invoice and a credit note, close cleanly. **Passed on 30 December 2026**, then again with two currencies, and again with tax at 15.5%.
 4. **Service.** API, SQLite storage, queue, recovery, fake FDMS, crash tests.
 5. **`v0.1` public release.** Test environment only, clearly labelled. [`docs/releasing.md`](docs/releasing.md) says what has to be true first.
-6. **Android**, with Keystore.
+6. **Android**, with Keystore. In four parts:
+   1. Sign with a Keystore key. Done when the Android check passes on a phone, and again after a restart with the same key.
+   2. Move what `tela serve` does with a device, apart from HTTP, to where `ffi` can use it too.
+   3. The Kotlin library: register, open, submit, close and status, with sending in the background. Tested in an emulator against the fake FDMS.
+   4. A test day on ZIMRA's test system from a phone.
 7. **Offline mode**, Windows TPM, iOS.
 8. **`v1.0`** after real use by outside testers.
 

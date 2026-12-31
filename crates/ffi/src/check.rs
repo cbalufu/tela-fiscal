@@ -1,18 +1,18 @@
-//! Signs one made-up receipt with the whole engine: SQLite, numbering, a new
-//! key and the signature. Everything that goes into the hash is fixed, clock
-//! included, so every machine must get the same one.
+//! Signs one made-up receipt with the whole engine: SQLite, numbering and the
+//! signature, with the key that it is given. Everything that goes into the hash
+//! is fixed, clock included, so every machine must get the same one.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use tela_fiscal_engine::core::{
-    Cents, DeviceId, InvalidValue, LineKind, LinePrices, LocalDateTime, MoneyType, Payment,
-    ReceiptLine, SignError, Signer, TaxId, VerificationCode, sign,
+    Cents, DeviceId, DeviceSignature, InvalidValue, KeyAlgorithm, KeyProtection, LineKind,
+    LinePrices, LocalDateTime, MoneyType, Payment, ReceiptLine, SignError, Signed, Signer, TaxId,
+    VerificationCode,
 };
 use tela_fiscal_engine::{
-    Clock, Engine, EngineError, KeyFileError, LastNumbers, NewReceipt, NewReceiptKind, OpenError,
-    SoftwareKey,
+    Clock, Engine, EngineError, LastNumbers, NewReceipt, NewReceiptKind, OpenError,
 };
 
 /// The hash that computers get. A test on Linux and Windows holds it to the
@@ -21,9 +21,6 @@ const DESKTOP_HASH: &str = "JAmWsY4SCmyurm4LmsSKywqKrr7gCHNtNU5sl7slBpU=";
 
 /// 08:00 on 30 December 2026 in Zimbabwe.
 const NOW: i64 = 1_798_610_400;
-
-/// The key is made for one run and thrown away, so this protects nothing.
-const PASSPHRASE: &str = "a throwaway key";
 
 /// A made-up taxpayer, in the form that FDMS sends.
 const CONFIG: &str = r#"{
@@ -46,6 +43,8 @@ pub enum CheckError {
     DifferentHash(String),
     /// The receipt read back from the file is not the one that was signed.
     NotSaved,
+    /// The check itself crashed.
+    Crashed,
     /// Something before that failed.
     Failed(Box<dyn std::error::Error + Send + Sync>),
 }
@@ -58,6 +57,7 @@ impl core::fmt::Display for CheckError {
                 "the hash is different\nHash here\n{hash}\nHash on a computer\n{DESKTOP_HASH}"
             ),
             Self::NotSaved => f.write_str("the saved receipt is not the one that was signed"),
+            Self::Crashed => f.write_str("the check crashed"),
             Self::Failed(error) => write!(f, "{error}"),
         }
     }
@@ -78,7 +78,6 @@ failed_from!(
     jni::errors::Error,
     EngineError,
     InvalidValue,
-    KeyFileError,
     OpenError,
     SignError
 );
@@ -88,6 +87,36 @@ struct FixedClock;
 impl Clock for FixedClock {
     fn now(&self) -> Option<LocalDateTime> {
         LocalDateTime::in_zimbabwe(NOW)
+    }
+}
+
+/// Remembers the last signature, which the engine doesn't give out. Most keys
+/// make another one each time, so signing again wouldn't show it.
+struct Watched {
+    key: Arc<dyn Signer>,
+    last: Mutex<Option<DeviceSignature>>,
+}
+
+impl Signer for Watched {
+    fn algorithm(&self) -> KeyAlgorithm {
+        self.key.algorithm()
+    }
+
+    fn public_key_der(&self) -> Result<Vec<u8>, SignError> {
+        self.key.public_key_der()
+    }
+
+    fn sign_digest(&self, digest: &[u8; 32]) -> Result<Signed, SignError> {
+        let signed = self.key.sign_digest(digest)?;
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some(match &signed {
+            Signed::EcdsaP256(signature) => signature.to_device_signature(),
+            Signed::Rsa2048(signature) => signature.to_device_signature(),
+        });
+        Ok(signed)
+    }
+
+    fn protection(&self) -> KeyProtection {
+        self.key.protection()
     }
 }
 
@@ -109,10 +138,13 @@ fn line(name: &str, tax: u32, total: &str) -> Result<ReceiptLine, InvalidValue> 
 ///
 /// Returns what to show. The signature and public key in it let someone check
 /// the signature on another machine.
-pub fn run(folder: &Path) -> Result<String, CheckError> {
+pub fn run(folder: &Path, key: Arc<dyn Signer>) -> Result<String, CheckError> {
     let database = folder.join("tela.db");
     let id = DeviceId::new(321)?;
-    let key = Arc::new(SoftwareKey::create(&folder.join("device-key"), PASSPHRASE)?);
+    let key = Arc::new(Watched {
+        key,
+        last: Mutex::default(),
+    });
     let total: Cents = "13.55".parse()?;
     let receipt = NewReceipt {
         kind: NewReceiptKind::FiscalInvoice,
@@ -145,10 +177,10 @@ pub fn run(folder: &Path) -> Result<String, CheckError> {
         return Err(CheckError::DifferentHash(hash));
     }
 
-    // The engine doesn't give out the signature. This key signs the same hash
-    // the same way each time, and the printed code proves that this is the one.
-    let signature = sign(key.as_ref(), &signed.hash)?;
-    if VerificationCode::of(&signature) != signed.verification_code {
+    // The printed code proves that this is the receipt's own signature.
+    let last = key.last.lock().unwrap_or_else(PoisonError::into_inner);
+    let signature = last.as_ref().ok_or(CheckError::NotSaved)?;
+    if VerificationCode::of(signature) != signed.verification_code {
         return Err(CheckError::NotSaved);
     }
     Ok(format!(
@@ -167,6 +199,7 @@ pub fn run(folder: &Path) -> Result<String, CheckError> {
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
+    use tela_fiscal_engine::SoftwareKey;
 
     /// Written out by hand from section 5.1 of DESIGN.md: device, type,
     /// currency, number, date, total, then each tax line in order of its ID.
@@ -189,7 +222,8 @@ mod tests {
 
         let folder = std::env::temp_dir().join(format!("tela-ffi-{}", std::process::id()));
         std::fs::create_dir_all(&folder)?;
-        let report = run(&folder);
+        let key = SoftwareKey::create(&folder.join("device-key"), "a throwaway key")?;
+        let report = run(&folder, Arc::new(key));
         std::fs::remove_dir_all(&folder)?;
         assert!(report?.contains(DESKTOP_HASH));
         Ok(())

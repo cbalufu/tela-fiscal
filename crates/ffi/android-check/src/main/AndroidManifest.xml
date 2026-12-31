@@ -14,4 +14,8 @@
             </intent-filter>
         </activity>
     </application>
+    <!-- For test.sh. Only a computer connected for debugging can start it. -->
+    <instrumentation
+        android:name=".CheckInstrumentation"
+        android:targetPackage="zw.tela.check" />
 </manifest>

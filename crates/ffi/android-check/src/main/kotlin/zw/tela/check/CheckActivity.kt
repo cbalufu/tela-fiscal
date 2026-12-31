@@ -3,16 +3,12 @@ package zw.tela.check
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
-import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.io.File
 import kotlin.concurrent.thread
 
 /** One screen: sign the receipt, show the result, copy it. */
@@ -41,7 +37,7 @@ class CheckActivity : Activity() {
                 copy.visibility = View.GONE
                 result.text = "Signing…"
                 thread {
-                    val report = check()
+                    val report = check(this@CheckActivity)
                     runOnUiThread {
                         result.text = report
                         isEnabled = true
@@ -65,30 +61,4 @@ class CheckActivity : Activity() {
             },
         )
     }
-
-    private fun check(): String {
-        val folder = File(cacheDir, "check")
-        val airplane = airplaneMode()
-        val start = SystemClock.elapsedRealtime()
-        val outcome = try {
-            folder.deleteRecursively()
-            folder.mkdirs()
-            "PASSED\n\n" + TelaCheck.run(folder.path)
-        } catch (error: RuntimeException) {
-            "FAILED\n\n${error.message}"
-        } catch (error: LinkageError) {
-            "FAILED\n\nTela's library didn't load: ${error.message}"
-        } finally {
-            folder.deleteRecursively()
-        }
-        val took = SystemClock.elapsedRealtime() - start
-        return "$outcome\n\nAirplane mode\n$airplane\n\nAndroid ${Build.VERSION.RELEASE}, $took ms"
-    }
-
-    private fun airplaneMode(): String =
-        if (Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0) {
-            "On"
-        } else {
-            "Off"
-        }
 }
