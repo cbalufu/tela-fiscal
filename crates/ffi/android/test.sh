@@ -39,7 +39,7 @@ check() {
 
 # A whole day through the library, with the connection cut and the app stopped halfway.
 day() {
-  local address port root line app=zw.tela.day
+  local address port root line report app=zw.tela.day
   install day
   cargo build --quiet --locked --manifest-path "$here/../../fake-fdms/Cargo.toml" --example serve
   coproc FDMS { "$here/../../../target/debug/examples/serve"; }
@@ -67,13 +67,26 @@ day() {
   part offline
   "$adb" reverse "tcp:$port" "tcp:$port" >/dev/null
   part evening
+
+  # The test day asks for the connection to be cut, and to be put back.
+  echo "Day: test-day"
+  report="$("$adb" shell am instrument -r -w -e part test-day -e address "$address" \
+    -e root "$root" "$app/.DayInstrumentation" </dev/null | sed -u 's/\r//' | while read -r line; do
+    case "$line" in
+      *connection=off) "$adb" reverse --remove "tcp:$port" ;;
+      *connection=on) "$adb" reverse "tcp:$port" "tcp:$port" >/dev/null ;;
+    esac
+    echo "$line"
+  done)"
+  echo "$report"
+  expect "$report" PASSED
   "$adb" reverse --remove "tcp:$port"
 
   # What arrived, as the other side has it.
   exec {FDMS[1]}>&-
   read -r line <&"${FDMS[0]}"
   echo "$line"
-  expect "$line" "receipts 3 closes 1"
+  expect "$line" "receipts 7 closes 2"
 }
 
 for test in "${@:-check day}"; do

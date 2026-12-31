@@ -27,6 +27,8 @@ public data class Status(
     val refusedReceiptGlobalNo: Int?,
     /** Why the last attempt to send failed. */
     val sendingProblem: TelaException?,
+    /** The time on the phone, in Zimbabwe. */
+    val now: String,
     /**
      * How many seconds the phone's clock was behind FDMS's at the last answer, or negative if
      * it is ahead. Warn if it is more than about 30 either way.
@@ -151,6 +153,7 @@ public data class Receipt(
 
 internal fun status(json: JSONObject): Status {
     val queue = json.getJSONObject("queue")
+    val clock = json.getJSONObject("clock")
     val certificate = json.getJSONObject("certificate")
     return Status(
         deviceId = json.getInt("deviceId"),
@@ -171,9 +174,9 @@ internal fun status(json: JSONObject): Status {
         waiting = queue.getInt("waiting"),
         refusedReceiptGlobalNo = queue.int("refusedReceiptGlobalNo"),
         sendingProblem = queue.optJSONObject("problem")?.let(::refusal),
-        secondsBehindFdms = json.getJSONObject("clock").run {
-            if (has("secondsBehindFdms")) getLong("secondsBehindFdms") else null
-        },
+        now = clock.getString("now"),
+        secondsBehindFdms =
+            if (clock.has("secondsBehindFdms")) clock.getLong("secondsBehindFdms") else null,
         certificate = Status.Certificate(
             validTill = certificate.getString("validTill"),
             renewFrom = certificate.getString("renewFrom"),

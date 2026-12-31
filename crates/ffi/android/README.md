@@ -65,9 +65,9 @@ Needs Linux, the Android SDK, NDK 28 or later, Gradle 9.6 or later, and Rust wit
 ANDROID_HOME=... ANDROID_NDK_LATEST_HOME=... ./build.sh
 ```
 
-`./test.sh` then runs both test apps on a connected phone or an emulator, as CI does. Neither contacts ZIMRA.
+`./test.sh` then runs both test apps on a connected phone or an emulator, as CI does. The tests never contact ZIMRA.
 
 - [`check`](check/README.md) signs one receipt, and compares its hash with a computer's.
-- `day` runs a whole day against [`fake-fdms`](../../fake-fdms) on the computer, with the connection cut and the app stopped halfway. It is shrunk with R8, as released apps are.
+- [`day`](day/README.md) runs whole days. In the tests that is against [`fake-fdms`](../../fake-fdms) on the computer, with the connection cut and the app stopped halfway. It is shrunk with R8, as released apps are. It also has a screen, for a day on ZIMRA's test system.
 
 `./test.sh day` runs only that one.

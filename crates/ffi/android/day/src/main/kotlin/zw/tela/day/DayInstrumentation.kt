@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.util.Base64
 import android.util.Log
 import java.math.BigDecimal
+import java.net.Socket
 import zw.tela.NewDevice
 import zw.tela.NewReceipt
 import zw.tela.NewReceipt.Line
@@ -23,7 +24,7 @@ private const val REFUND = "refund-1"
 /**
  * A fiscal day with the stand-in for ZIMRA that `test.sh` starts. It has three parts, each in
  * a process of its own, so that the script can cut the connection and stop the app between
- * them. All data is made up.
+ * them. A fourth runs [TestDay], on the next fiscal day. All data is made up.
  */
 class DayInstrumentation : Instrumentation() {
     private lateinit var arguments: Bundle
@@ -40,6 +41,7 @@ class DayInstrumentation : Instrumentation() {
                 "morning" -> morning()
                 "offline" -> offline()
                 "evening" -> evening()
+                "test-day" -> testDay()
                 else -> error("no part named $part")
             }
             "PASSED"
@@ -120,6 +122,31 @@ class DayInstrumentation : Instrumentation() {
             val status = tela.status(DEVICE)
             expect(status.day?.state == Status.Day.State.CLOSED) { "$status" }
             expect(status.lastReceiptGlobalNo == 3) { "$status" }
+        }
+    }
+
+    /** The day that a person runs from the screen. `test.sh` stands in for them. */
+    private fun testDay() = open().use { tela ->
+        val lines = mutableListOf<String>()
+        val issued = targetContext.getSharedPreferences("issued-stand-in", 0)
+        TestDay(tela, DEVICE, issued, Script(), lines::add).run()
+        expect("the receipt waits on the phone" in lines.joinToString()) { "$lines" }
+        expect(tela.receipt(DEVICE, 5).state == Receipt.State.ACCEPTED) { "$lines" }
+        expect(lines.last() == "ZIMRA closed day 2. The last receipt is 7.") { "$lines" }
+    }
+
+    private inner class Script : Connection {
+        override fun ask(on: Boolean) {
+            sendStatus(0, Bundle().apply { putString("connection", if (on) "on" else "off") })
+            // `adb` only stops new connections. Tela keeps its last one open, which a phone in
+            // airplane mode wouldn't, until `fake-fdms` ends it after 20 seconds.
+            if (!on) Thread.sleep(25_000)
+        }
+
+        override fun isOn(): Boolean {
+            val port = checkNotNull(arguments.getString("address")).substringAfterLast(':').toInt()
+            // Refused right away when `adb` doesn't pass it on.
+            return runCatching { Socket("127.0.0.1", port).close() }.isSuccess
         }
     }
 

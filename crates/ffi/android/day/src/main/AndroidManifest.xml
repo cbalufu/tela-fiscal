@@ -1,9 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- To see that the connection is really off. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <application
         android:allowBackup="false"
-        android:label="Tela test day" />
-    <!-- For test.sh. It has no screen. -->
+        android:label="Tela test day"
+        android:theme="@android:style/Theme.DeviceDefault.DayNight">
+        <!-- Turning the phone doesn't start the screen again in the middle of the day. -->
+        <activity
+            android:name=".DayActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+    <!-- For test.sh, against a stand-in for ZIMRA. -->
     <instrumentation
         android:name=".DayInstrumentation"
         android:targetPackage="zw.tela.day" />
