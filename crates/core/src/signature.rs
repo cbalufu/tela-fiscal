@@ -38,7 +38,7 @@ impl fmt::Display for KeyAlgorithm {
 pub enum KeyProtection {
     /// In a chip that never gives it up.
     Hardware,
-    /// In an encrypted file.
+    /// Where software could read it, such as an encrypted file.
     Software,
 }
 

@@ -1,7 +1,7 @@
 [package]
 name = "tela-fiscal-ffi"
 version.workspace = true
-description = "Tela for Android. So far, only a check that a phone signs the same receipt as a computer."
+description = "Tela for Android. So far, signing with the phone's own key store, and a check that a phone signs the same receipt as a computer."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

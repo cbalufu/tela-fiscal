@@ -1,5 +1,7 @@
 package zw.tela.check
 
+import zw.tela.KeystoreKey
+
 /** The Rust side is in `crates/ffi/src/android.rs`. */
 object TelaCheck {
     init {
@@ -7,9 +9,9 @@ object TelaCheck {
     }
 
     /**
-     * Signs a made-up receipt in an empty [folder] and returns what to show.
+     * Signs a made-up receipt with [key], in an empty [folder], and returns what to show.
      * Throws a [RuntimeException] that says why if the check doesn't pass.
      */
     @JvmStatic
-    external fun run(folder: String): String
+    external fun run(folder: String, key: KeystoreKey): String
 }
