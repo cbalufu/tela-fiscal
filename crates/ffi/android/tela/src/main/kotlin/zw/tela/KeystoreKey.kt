@@ -20,12 +20,12 @@ import java.security.spec.ECGenParameterSpec
  * Uninstalling the app or clearing its data deletes the key. The device then has to be
  * registered with ZIMRA again.
  */
-class KeystoreKey private constructor(
+public class KeystoreKey private constructor(
     private val privateKey: PrivateKey,
     private val publicKey: ByteArray,
 ) {
     /** What keeps the key from being read. */
-    enum class Location {
+    public enum class Location {
         /** A separate security chip. */
         STRONGBOX,
 
@@ -36,7 +36,7 @@ class KeystoreKey private constructor(
         SOFTWARE,
     }
 
-    val location: Location = run {
+    public val location: Location = run {
         val info = KeyFactory.getInstance(privateKey.algorithm, KEYSTORE)
             .getKeySpec(privateKey, KeyInfo::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -57,22 +57,22 @@ class KeystoreKey private constructor(
     // `crates/ffi/src/keystore.rs` calls the next three by name.
 
     /** The public key, as DER `SubjectPublicKeyInfo`. */
-    fun publicKey(): ByteArray = publicKey.clone()
+    public fun publicKey(): ByteArray = publicKey.clone()
 
-    fun isInHardware(): Boolean = location != Location.SOFTWARE
+    public fun isInHardware(): Boolean = location != Location.SOFTWARE
 
     /** Signs a SHA-256 [digest] as it is, without hashing it again. Returns DER. */
-    fun sign(digest: ByteArray): ByteArray = Signature.getInstance("NONEwithECDSA").run {
+    public fun sign(digest: ByteArray): ByteArray = Signature.getInstance("NONEwithECDSA").run {
         initSign(privateKey)
         update(digest)
         sign()
     }
 
-    companion object {
+    public companion object {
         private const val KEYSTORE = "AndroidKeyStore"
 
         /** Opens the key with this name, or returns null if there is none. */
-        fun open(alias: String): KeystoreKey? {
+        public fun open(alias: String): KeystoreKey? {
             val store = store()
             val privateKey = store.getKey(alias, null) as PrivateKey? ?: return null
             return KeystoreKey(privateKey, store.getCertificate(alias).publicKey.encoded)
@@ -83,7 +83,7 @@ class KeystoreKey private constructor(
          * never replaces a key, since that could be a device's only one.
          */
         @Synchronized
-        fun create(alias: String): KeystoreKey {
+        public fun create(alias: String): KeystoreKey {
             // The Keystore itself would replace it without a word.
             check(!store().containsAlias(alias)) { "there is already a key named $alias" }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

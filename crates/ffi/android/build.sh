@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the test app. Needs ANDROID_HOME, Gradle 9.6 or later, and an NDK (28 or
-# later) in ANDROID_NDK_LATEST_HOME.
+# Builds Tela's Android library, the check app and the test of a day. Needs ANDROID_HOME,
+# Gradle 9.6 or later, and an NDK (28 or later) in ANDROID_NDK_LATEST_HOME.
 #
 # Usage: build.sh [Rust toolchain, such as 1.89]
 set -euo pipefail
@@ -8,7 +8,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 ndk="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 toolchain="${1:-stable}"
-libraries="$here/build/rust"
+libraries="$here/tela/build/rust"
 
 # Rust's target, the prefix of the NDK's compiler, and Android's name for it.
 # x86_64 is for emulators.
@@ -32,4 +32,4 @@ while read -r target _ abi; do
     "$libraries/$abi/libtela_fiscal_ffi.so"
 done <<<"$targets"
 
-gradle --project-dir "$here" --no-daemon assembleDebug
+gradle --project-dir "$here" --no-daemon assembleDebug :tela:assembleRelease

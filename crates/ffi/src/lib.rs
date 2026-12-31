@@ -1,14 +1,16 @@
-//! Tela for Android.
+//! Tela for Android: the same service that `tela serve` runs, inside an app.
 //!
-//! So far this holds only the check for milestone 2 in DESIGN.md: a phone signs
-//! the same made-up receipt as a computer, without a connection, with a key in the
-//! phone's own key store. The bindings that an app would use are part of milestone 6.
+//! `android/tela` is the Kotlin library that apps use. It makes the calls of
+//! `openapi.json`, without HTTP. `android/check` is a small app that only signs a
+//! made-up receipt, to compare a phone with a computer.
 //!
 //! Not affiliated with or endorsed by ZIMRA.
 
 #[allow(unsafe_code)]
 mod android;
 mod check;
+mod host;
 mod keystore;
+mod library;
 
 pub use check::{CheckError, run};

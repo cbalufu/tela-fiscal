@@ -1506,8 +1506,11 @@ version = "0.1.1"
 dependencies = [
  "base64",
  "jni",
+ "serde_json",
  "sha2",
  "tela-fiscal-engine",
+ "tela-fiscal-service",
+ "zeroize",
 ]
 
 [[package]]

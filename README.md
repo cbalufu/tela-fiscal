@@ -61,7 +61,7 @@ cargo run -p tela-fiscal -- test-day --device 123
 
 `test-day` opens a day, issues two invoices and a credit note, and closes the day. The command asks for the activation key without showing it. Never put the key in the command itself.
 
-`crates/ffi` has a small Android app that signs a made-up receipt without a connection, with a key in the phone's own key store, and compares its hash with a computer's. [Its README](crates/ffi/android-check/README.md) says how to run it.
+Android apps can have Tela inside them, with a Kotlin library that keeps the key in the phone's own key store. [Its README](crates/ffi/android/README.md) shows how to use it. It has only been tried against a stand-in for ZIMRA so far. A small [check app](crates/ffi/android/check/README.md) compares a phone's signed receipt with a computer's.
 
 [DESIGN.md](DESIGN.md) has the full plan and the open questions. [What Tela has seen FDMS do](docs/fdms-behaviour.md) lists what is proven on ZIMRA's test system, and what isn't yet. [`vectors/`](vectors/README.md) has test data that any language can use, including which of ZIMRA's published samples are wrong and why.
 

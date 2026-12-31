@@ -58,13 +58,13 @@ tela-fiscal/
     engine/     tela-fiscal-engine   storage, queue, FDMS client, recovery
     service/    tela-fiscal-service  devices, the calls about them, sending in the background
     server/     tela-fiscal          HTTP and the token in front of it, and the command line
-    ffi/        tela-fiscal-ffi      Android key store and check; Kotlin and Swift bindings (later)
+    ffi/        tela-fiscal-ffi      the service inside an Android app, and its Kotlin library; Swift (later)
     fake-fdms/                       fake FDMS server for tests
   vectors/                           test data, readable from any language
   DESIGN.md  AGENTS.md  SECURITY.md  CONTRIBUTING.md  LICENSE
 ```
 
-Dependencies point one way: `server` uses `service` (and so will `ffi`), `service` uses `engine`, and `engine` uses `core`. `core` forbids `unsafe`.
+Dependencies point one way: `server` and `ffi` use `service`, `service` uses `engine`, and `engine` uses `core`. `core` forbids `unsafe`.
 
 The command is `tela`. The same program is also installed as `tela-fiscal`; use that name in scripts and service files, in case another tool owns `tela`.
 
@@ -81,7 +81,7 @@ The command is `tela`. The same program is also installed as `tela-fiscal`; use 
 | Decimals | `rust_decimal` |
 | Hashing and P-256 | `sha2`, `md-5`, `p256` |
 | CSR and certificates | **Used:** `x509-cert` |
-| Mobile bindings | `uniffi`. The Android check has one function, so it uses `jni` alone. Choose in milestone 6 |
+| Mobile bindings | **Used:** `jni`. An app makes the same calls as over HTTP, so there are only three functions to bind, too few for `uniffi` |
 | Randomised tests | `proptest` |
 | Proofs | **Used:** `kani`, a separate tool. It is not a dependency, and nothing it needs is in a build |
 
@@ -432,7 +432,7 @@ pub trait Signer: Send + Sync {
 - It may only sign, and only what is already hashed, because Tela hashes once by itself.
 - A new key is tried out before it is used, so a key that can't sign doesn't cost an activation key. Making one never replaces another. The Keystore would.
 - It doesn't ask for a fingerprint or an unlocked screen, because receipts are also sent in the background.
-- **Uninstalling the app or clearing its data deletes it**, and it can't be moved to another phone. That is a lost key, as below. Tela's database must not be in Android's own backups either: a restored copy would have old records and no key.
+- **Uninstalling the app or clearing its data deletes it**, and it can't be moved to another phone. That is a lost key, as below. Tela's database must not be in Android's own backups either: a restored copy would have old records and no key. The Kotlin library keeps it in the folder that Android leaves out.
 
 ### Registering
 
@@ -561,14 +561,14 @@ Property that must always hold: **after any crash, timeout or retry, there are n
 ## 12. Milestones
 
 1. **Core.** Both clean vectors pass, along with QR and counter tests.
-2. **Android check.** Sign one receipt on a phone in airplane mode; the hash matches desktop. This proves the mobile route early. The app for it is in `crates/ffi/android-check`.
+2. **Android check.** Sign one receipt on a phone in airplane mode; the hash matches desktop. This proves the mobile route early. The app for it is in `crates/ffi/android/check`.
 3. **Test environment.** Register, open, submit an invoice and a credit note, close cleanly. **Passed on 30 December 2026**, then again with two currencies, and again with tax at 15.5%.
 4. **Service.** API, SQLite storage, queue, recovery, fake FDMS, crash tests.
 5. **`v0.1` public release.** Test environment only, clearly labelled. [`docs/releasing.md`](docs/releasing.md) says what has to be true first.
 6. **Android**, with Keystore. In four parts:
    1. Sign with a Keystore key. **Passed on 31 December 2026** on a Pixel with Android 17, with the key in its security chip. A run three hours later, in airplane mode, used the same key.
    2. Move what `tela serve` does with a device, apart from HTTP, to `service`, where `ffi` can use it too. An app then makes the same calls as over HTTP, described by the same `openapi.json`, without a network or a token. Where the keys are kept is for the caller to say.
-   3. The Kotlin library: register, open, submit, close and status, with sending in the background. Tested in an emulator against the fake FDMS.
+   3. The Kotlin library: register, open, submit, close and status, with sending in the background. It is in `crates/ffi/android/tela`. On every pull request, an emulator runs a day against the fake FDMS: a sale, then a sale and a refund with the connection cut, the app stopped, and the close once the connection is back. Renewing the certificate is still missing, and a phone has no `tela renew`, so that has to come before real use.
    4. A test day on ZIMRA's test system from a phone.
 7. **Offline mode**, Windows TPM, iOS.
 8. **`v1.0`** after real use by outside testers.
