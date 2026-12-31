@@ -24,3 +24,13 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+If you changed `amounts.rs` or `counters.rs` in `core`, run the proofs too. They take a few minutes:
+
+```
+cargo install --locked kani-verifier --version 0.69.0
+cargo kani setup
+cargo kani -p tela-fiscal-core -Z stubbing -j --output-format terse
+```
+
+A proof that fails or runs out of time has not passed. Fix the code or the proof. Don't shrink what it covers without saying so in section 11 of DESIGN.md.
