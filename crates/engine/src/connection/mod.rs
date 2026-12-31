@@ -200,13 +200,19 @@ impl Connection {
         self.http.compared()?.ahead_now().filter(too_far)?;
         // The clock may have been set right since. The computer may also have
         // slept, which some systems leave out of the time since.
+        self.ask_time(device)?;
+        self.http.compared()?.ahead_now().filter(too_far)
+    }
+
+    /// Asks FDMS anything, for the time in its answer. `None` without an answer.
+    pub(crate) fn ask_time(&self, device: DeviceId) -> Option<()> {
         let request = FdmsRequest {
             device,
             operation: "GetStatus",
             body: None,
         };
-        self.http.send(&request.path(), None, CLOCK_TIMEOUT).ok()?;
-        self.http.compared()?.ahead_now().filter(too_far)
+        let answer = self.http.send(&request.path(), None, CLOCK_TIMEOUT);
+        answer.is_ok().then_some(())
     }
 }
 

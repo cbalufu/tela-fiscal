@@ -532,6 +532,51 @@ fn an_outage_does_not_stop_sales() -> Result {
 }
 
 #[test]
+fn one_device_that_cannot_be_opened_does_not_stop_the_others() -> Result {
+    let rig = Rig::new()?;
+    let answers = [KEY, "yes", PASSPHRASE, PASSPHRASE];
+    assert!(rig.run(REGISTER, &answers)?.0);
+    // The same folder, at an FDMS that knows the other device.
+    let other = Rig::for_device(322, CONFIG, None)?;
+    let folder = rig.folder.to_str().ok_or("bad path")?;
+    let register = REGISTER.replace("321", "322");
+    assert!(other.run_in(folder, &register, &answers)?.0);
+    let key = rig.folder.join("device-322.key");
+    std::fs::write(&key, "damaged")?;
+
+    let api = Api::start(&rig)?;
+    let (status, answer) = api.get("/v1/devices/322/status")?;
+    assert_eq!(
+        (status, &answer["code"]),
+        (500, &json!("key_file_unusable"))
+    );
+    let message = answer["message"].as_str().unwrap_or_default();
+    assert!(message.contains("device 322 can't be opened"), "{message}");
+    assert!(api.log.lock().is_ok_and(|log| log.contains(message)));
+    api.post("/v1/devices/321/days", &Value::Null)?;
+    assert_eq!(api.issue("a", &sale("INV-1"))?.0, 200);
+    api.all_sent()?;
+    Ok(())
+}
+
+#[test]
+fn a_problem_that_is_over_is_forgotten_before_the_queue_is_empty() -> Result {
+    let (rig, api) = ready()?;
+    api.post("/v1/devices/321/days", &Value::Null)?;
+    api.all_sent()?;
+    // The first try fails, then one receipt gets through.
+    rig.fake.fail_after(0, Fault::Refused(503, ""));
+    rig.fake.fail_after(1, Fault::Refused(400, ""));
+    for no in ["INV-1", "INV-2"] {
+        api.issue(no, &sale(no))?;
+    }
+    api.wait_for(|status| status["queue"]["refusedReceiptGlobalNo"] == 2)?;
+    let log = api.log.lock().map_err(|_| "the log broke")?.clone();
+    assert!(log.contains("is sending again"), "{log}");
+    Ok(())
+}
+
+#[test]
 fn a_refused_receipt_waits_until_someone_sends_it_again() -> Result {
     let (rig, api) = ready()?;
     api.post("/v1/devices/321/days", &Value::Null)?;

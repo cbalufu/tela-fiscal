@@ -58,7 +58,7 @@ If other software used this device before, add `--last-receipt` with the last gl
 
 Tela asks for the activation key. It doesn't show as you type. **Never put the key in the command itself.** Tela then shows who the device belongs to. Type `yes` only if that is right, because it uses up the key.
 
-Last, you choose a passphrase that protects the signing key. Keep it safe: without it, the device has to be registered again.
+Last, you choose a passphrase that protects the signing key. Keep it safe: without it, the device has to be registered again. To do that, choose Reset Device Activation in ZIMRA's portal, move `device-<number>.key` out of `tela-data`, and run `register` again. Keep the rest of `tela-data`, because it has the receipts.
 
 ## 4. Run a whole test day
 

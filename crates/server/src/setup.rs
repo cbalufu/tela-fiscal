@@ -48,6 +48,15 @@ pub(crate) fn registered(
         .ok_or(EngineError::NotRegistered(id))
 }
 
+/// What was saved, with the model given now. ZIMRA can register a device under
+/// another model later, but its certificate keeps the serial number.
+pub(crate) fn with_model(saved: Registration, given: &Registration) -> Registration {
+    Registration {
+        model: given.model.clone(),
+        ..saved
+    }
+}
+
 /// Whether FDMS still takes this certificate. It only takes the latest one.
 pub(crate) fn still_accepted(
     connection: &Connection,

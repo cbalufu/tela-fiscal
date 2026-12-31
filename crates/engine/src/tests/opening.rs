@@ -128,6 +128,35 @@ fn a_migration_keeps_receipts_and_makes_a_backup() -> Result {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn only_its_owner_can_read_what_a_database_holds() -> Result {
+    use std::os::unix::fs::PermissionsExt;
+
+    // The folder lets everyone in, as one that was there already can.
+    let folder = Folder::new()?;
+    std::fs::set_permissions(folder.path(), PermissionsExt::from_mode(0o755))?;
+    with_receipts(&folder)?;
+    let more = shipped_and("CREATE TABLE extra (id INTEGER);");
+    // Open, so that SQLite's own files are there too.
+    let _open = Sqlite::open_with(&folder.database(), &more)?;
+    let mut names = Vec::new();
+    for file in std::fs::read_dir(folder.path())? {
+        let file = file?;
+        let name = file.file_name().to_string_lossy().into_owned();
+        assert_eq!(
+            file.metadata()?.permissions().mode() & 0o777,
+            0o600,
+            "{name}"
+        );
+        names.push(name);
+    }
+    for expected in ["tela.db", "tela.db-wal", "tela.db.version-2.backup"] {
+        assert!(names.iter().any(|name| name == expected), "{names:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn records_that_do_not_agree_stop_the_device() -> Result {
     for (damage, what) in [

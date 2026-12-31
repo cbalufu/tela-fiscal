@@ -15,7 +15,8 @@ fn registered() -> Result<Rig> {
 /// Saves a receipt to submit, and returns the command for it.
 fn submit(rig: &Rig, invoice_no: &str) -> Result<String> {
     let file = rig.folder.join("receipt.json");
-    std::fs::write(&file, sale(invoice_no).to_string())?;
+    // As Windows PowerShell saves it.
+    std::fs::write(&file, format!("\u{feff}{}", sale(invoice_no)))?;
     Ok(format!("submit --device 321 --file {}", file.display()))
 }
 
@@ -204,6 +205,12 @@ fn a_passphrase_file_has_to_be_private_and_somewhere_else() -> Result {
     };
     let path = save(&other.folder)?;
     assert_eq!(files::passphrase(&path, &rig.folder)?.as_str(), PASSPHRASE);
+    // As Windows PowerShell saves it, and as it does without an encoding.
+    std::fs::write(&path, format!("\u{feff}{PASSPHRASE}\r\n"))?;
+    assert_eq!(files::passphrase(&path, &rig.folder)?.as_str(), PASSPHRASE);
+    std::fs::write(&path, b"\xFF\xFEc\0o\0")?;
+    let error = files::passphrase(&path, &rig.folder).err();
+    assert!(error.is_some_and(|error| error.to_string().contains("UTF-8")));
     #[cfg(unix)]
     {
         set_mode(&path, 0o644)?;

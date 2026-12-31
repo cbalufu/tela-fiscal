@@ -78,9 +78,13 @@ impl Rig {
 
     /// With this config, and only taking signatures by this key.
     fn with(config: &str, public_key: Option<Vec<u8>>) -> Result<Self> {
+        Self::for_device(321, config, public_key)
+    }
+
+    fn for_device(id: u32, config: &str, public_key: Option<Vec<u8>>) -> Result<Self> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let no = NEXT.fetch_add(1, Ordering::Relaxed);
-        let id = DeviceId::new(321)?;
+        let id = DeviceId::new(id)?;
         let device = Device {
             id,
             serial_no: "SN-1".to_owned(),
@@ -166,6 +170,40 @@ fn a_device_registered_elsewhere_since_can_be_registered_again() -> Result {
     assert!(!ok && screen.contains("only takes the latest"), "{screen}");
     rig.fdms.reset_activation();
     let (ok, screen) = rig.run(REGISTER, &[PASSPHRASE, KEY, "yes"])?;
+    assert!(ok, "{screen}");
+    Ok(())
+}
+
+#[test]
+fn a_device_without_its_key_can_be_registered_again() -> Result {
+    let rig = Rig::new()?;
+    let answers = [KEY, "yes", PASSPHRASE, PASSPHRASE];
+    assert!(rig.run(REGISTER, &answers)?.0);
+    assert!(rig.run("test-day --device 321", &[PASSPHRASE])?.0);
+    // Lost, or moved away because no one knows its passphrase.
+    std::fs::remove_file(rig.folder.join("device-321.key"))?;
+    rig.fdms.reset_activation();
+    let (ok, screen) = rig.run(REGISTER, &answers)?;
+    assert!(ok && screen.contains("signing key is not"), "{screen}");
+    // It carries on after the receipts it has.
+    let (ok, screen) = rig.run("test-day --device 321", &[PASSPHRASE])?;
+    assert!(ok && screen.contains("Signed receipt 4"), "{screen}");
+    Ok(())
+}
+
+#[test]
+fn registering_again_changes_the_model() -> Result {
+    let rig = Rig::new()?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    assert!(rig.run(&REGISTER.replace("v1", "v2"), &[PASSPHRASE])?.0);
+    assert!(rig.run("status --device 321", &[PASSPHRASE])?.0);
+    let seen = rig.fdms.seen();
+    let last = seen.last().ok_or("nothing was sent")?;
+    let version = ("devicemodelversion".to_owned(), "v2".to_owned());
+    assert!(last.headers.contains(&version), "{:?}", last.headers);
+    // Its certificate still has the serial number, and is renewed with it.
+    assert!(rig.run(&REGISTER.replace("SN-1", "SN-2"), &[PASSPHRASE])?.0);
+    let (ok, screen) = rig.run("renew --device 321", &[PASSPHRASE])?;
     assert!(ok, "{screen}");
     Ok(())
 }

@@ -433,3 +433,22 @@ fn zimras_example_certificate_can_be_read() -> Result {
     assert!(DeviceCertificate::from_pem("").is_err());
     Ok(())
 }
+
+#[test]
+fn asking_for_the_time_does_not_hold_up_a_sale() -> Result {
+    let rig = Rig::new()?;
+    let certificate = rig.register()?;
+    let connection = rig.connect(&certificate, signer())?;
+    rig.engine
+        .add_device_from_fdms(device_id()?, &connection, None)?;
+    let device = rig.engine.device(device_id()?, signer())?;
+    // Something takes the connection, and never says a word.
+    let silent = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    let address = format!("https://localhost:{}", silent.local_addr()?.port());
+    let server = Server::stand_in(&address, rig.fdms.root()).ok_or("no server")?;
+    let connection = Connection::to_server(&server, &registration()?, &certificate, signer())?;
+    let started = std::time::Instant::now();
+    device.ask_clock(&connection);
+    assert!(started.elapsed().as_secs() < 20);
+    Ok(())
+}

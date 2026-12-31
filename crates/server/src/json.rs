@@ -9,6 +9,7 @@ use tela_fiscal_engine::core::{
 };
 use tela_fiscal_engine::{Change, ConfigInUse, NewReceipt, NewReceiptKind, SavedReceipt};
 
+use crate::files::without_mark;
 use crate::problem::{ApiError, Code};
 
 type Result<T> = core::result::Result<T, ApiError>;
@@ -86,7 +87,7 @@ fn read_some<T: FromStr<Err = InvalidValue>>(
 
 /// Reads a receipt to issue. Whether FDMS would take it is checked later.
 pub(crate) fn new_receipt(json: &[u8]) -> Result<NewReceipt> {
-    let receipt: Receipt = serde_json::from_slice(json)
+    let receipt: Receipt = serde_json::from_slice(without_mark(json))
         .map_err(|error| ApiError::new(Code::InvalidJson, error.to_string()))?;
     let kind = match (
         read("type", &receipt.kind)?,

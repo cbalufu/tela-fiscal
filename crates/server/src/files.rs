@@ -50,6 +50,12 @@ fn check_private(path: &Path) -> Result {
     Ok(())
 }
 
+/// Leaves out the invisible mark that some Windows programs put at the start of
+/// a UTF-8 file.
+pub(crate) fn without_mark(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 /// Reads the passphrase that a service can't ask anyone for.
 ///
 /// Errors don't repeat the path, in case it is the passphrase itself.
@@ -61,7 +67,10 @@ pub(crate) fn passphrase(path: &Path, folder: &Path) -> Result<Zeroizing<String>
             return Err("it is in the same folder as the keys; keep it somewhere else".into());
         }
         check_private(path)?;
-        Ok(Zeroizing::new(std::fs::read_to_string(path)?))
+        let bytes = Zeroizing::new(std::fs::read(path)?);
+        let text = std::str::from_utf8(without_mark(&bytes));
+        let text = text.map_err(|_| "it isn't plain text; save it as UTF-8")?;
+        Ok(Zeroizing::new(text.to_owned()))
     };
     let text = read().map_err(explained)?;
     let line = text.strip_suffix('\n').unwrap_or(&text);

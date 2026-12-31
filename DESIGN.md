@@ -436,15 +436,17 @@ If the answer in step 3 is lost, trying again with the same signing key is safe.
 
 **The activation key** is only ever typed at a hidden prompt. It isn't accepted as a command option, because other programs can read those and shells save them. Tela doesn't store it, and it never appears in errors or debug output.
 
-**The software key** is a P-256 key in a PKCS#8 file, encrypted with a passphrase of at least 12 characters (scrypt and AES). Only its owner can read the file on Linux and macOS; on Windows it gets the folder's permissions.
+**The software key** is a P-256 key in a PKCS#8 file, encrypted with a passphrase of at least 12 characters (scrypt and AES). Only its owner can read the file on Linux and macOS; on Windows it gets the folder's permissions. The same goes for a new database and its backups, because receipts name buyers.
 
 **A service that starts by itself** has no one to type the passphrase, so `tela serve --passphrase-file` reads it from a file. That suits a systemd credential or a Docker secret. Tela refuses a file that is in its own folder, or that every user of a Linux or macOS machine can read. This protects a stolen copy or backup of Tela's folder. It doesn't protect against someone who controls the machine or the service's account; only a key held in hardware does. All devices of one service share the passphrase.
 
-- **OPEN:** what to do when a key is lost with its hardware. "Reset Device Activation" in ZIMRA's portal should let the device register again with a new key. Not tested.
+**A lost key or passphrase** means registering again. After "Reset Device Activation" in ZIMRA's portal, and without the old key file in the folder, `tela register` makes a new key and carries on from the receipts that are there. This has only been tested against the fake FDMS.
+
+- **OPEN:** what FDMS makes of receipts that were signed with the lost key and are still in the queue. It may find their signatures wrong, so send everything first if that is still possible.
 
 ## 10. Local API
 
-`tela serve` runs it, for every device in the folder. It is bound to `127.0.0.1` and described by [`crates/server/openapi.json`](crates/server/openapi.json), so any language can generate a client. Tests hold every answer to that file.
+`tela serve` runs it, for every device in the folder. A device that can't be opened doesn't stop the others: it is logged, and every call about it gets the reason. It is bound to `127.0.0.1` and described by [`crates/server/openapi.json`](crates/server/openapi.json), so any language can generate a client. Tests hold every answer to that file.
 
 | Method | Path | Purpose |
 |---|---|---|
