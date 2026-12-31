@@ -8,7 +8,7 @@ What is said about signing texts relies on FDMS checking the signatures, as §8.
 
 ## The runs
 
-All on ZIMRA's test system, with `tela test-day` on Linux. Days 1 to 3 were on 30 December 2026, and day 4 on 31 December. The device was in online mode and signed with a P-256 key. Other software had used it before.
+All on ZIMRA's test system, on Linux. Days 1 to 3 were on 30 December 2026, and days 4 and 5 on 31 December. Days 1 to 4 ran `tela test-day`. Day 5 ran `packaging/api_test_day.py`, which uses the local API. The device was in online mode and signed with a P-256 key. Other software had used it before.
 
 | Run | Currencies | Taxes | Paid by | Receipts |
 |---|---|---|---|---|
@@ -16,10 +16,13 @@ All on ZIMRA's test system, with `tela test-day` on Linux. Days 1 to 3 were on 3
 | Day 2 | USD and ZWG | Exempt and 0% | The same | 4 |
 | Day 3 | USD and ZWG | Exempt and 15.5% | Cash and card, both with a total left | 6 |
 | Day 4 | USD and ZWG | Exempt and 15.5% | The same as day 3 | 6 |
+| Day 5 | USD | 15.5% | Cash | 4 |
 
-FDMS accepted all 18 receipts without validation errors, and closed each day without anyone using ZIMRA's portal.
+FDMS accepted all 22 receipts without validation errors, and closed each day without anyone using ZIMRA's portal.
 
 Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that the earlier version had used. So it shows that the update carries on correctly. It shows nothing new about FDMS.
+
+Day 5 ran the published `v0.1.1` download for Linux. Every step went through `tela serve`, and each receipt was asked for twice with the same key, which gave the same receipt. So a till can do a whole day through the API. FDMS can't tell the API from the command line, so what it adds about FDMS is only R15.
 
 ## Proven
 
@@ -43,7 +46,7 @@ Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that th
 | R2 | ECDSA signatures sent as DER | All days | Whether raw signatures are refused | `an_ecdsa_signature_covers_the_signing_string_hashed_once` |
 | R3 | no previous hash in the first receipt of a day, even when the device has issued receipts before | All days | | `first_receipt_of_a_day_signs_no_previous_hash` |
 | R4 | the previous receipt's hash in every later receipt of the day | All days | | The same |
-| R5 | an empty percentage for exempt, `0.00` for 0% and `15.50` for 15.5% in the signing text | Exempt on all days, 0% on days 1 and 2, 15.5% on days 3 and 4 | | `exempt_and_zero_rated_sign_differently`, `percentages_always_have_two_decimals` |
+| R5 | an empty percentage for exempt, `0.00` for 0% and `15.50` for 15.5% in the signing text | Exempt on days 1 to 4, 0% on days 1 and 2, 15.5% on days 3 to 5 | | `exempt_and_zero_rated_sign_differently`, `percentages_always_have_two_decimals` |
 | R6 | receipt numbers that carry on from other software, and from one day to the next, while the day's own counter restarts at 1 | All days | | `a_device_from_other_software_carries_on_from_its_last_day`, `receipts_are_numbered_chained_and_queued` |
 | R7 | a credit note for part of an invoice, with negative prices, totals and payments | All days | A note for an invoice from an earlier day | `the_saved_requests_have_the_fields_fdms_lists` |
 | R8 | a credit note that names its invoice by device, day and receipt number, without FDMS's own receipt ID | All days | The same | The same |
@@ -51,8 +54,9 @@ Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that th
 | R10 | tax worked out once on the sum of the lines: 3.33 and 4.44 at 15.5% gave 1.04, where rounding each line gives 1.05 | Days 3 and 4 | Whether 1.05 is refused | `tax_is_rounded_once_for_each_tax_not_on_each_line` |
 | R11 | half a cent of tax rounded up: 3.00 without tax at 15.5% is 46.5 cents, sent as 0.47 | Days 3 and 4 | Whether 0.46 is refused | `a_whole_test_day_runs_and_can_run_again` |
 | R12 | receipts without a buyer or a tax code | All days | Receipts with them | `receipts_are_numbered_chained_and_queued` |
-| R13 | the QR link, made from the raw signature bytes. ZIMRA's site shows all 12 receipts of days 1 to 3 as valid. With one digit of the code changed, it says that the invoice isn't received yet | The links of days 1 to 3, opened on 31 December 2026 | | `qr_data_matches_a_published_receipt` |
-| R14 | the link between a credit note and its invoice. ZIMRA's site lists the right credited amount on all five invoices that have a note | The same | | `the_saved_requests_have_the_fields_fdms_lists` |
+| R13 | the QR link, made from the raw signature bytes. ZIMRA's site shows all 16 receipts of days 1 to 3 and 5 as valid. With one digit of the code changed, it says that the invoice isn't received yet | The links of days 1 to 3 and 5, opened on 31 December 2026 | | `qr_data_matches_a_published_receipt` |
+| R14 | the link between a credit note and its invoice. ZIMRA's site lists the right credited amount on all six invoices that have a note | The same | | `the_saved_requests_have_the_fields_fdms_lists` |
+| R15 | a line total rounded to the cent from price × quantity: 1.99 × 0.333 is 0.66267, sent as 0.66, and 3.49 × 1.275 is 4.44975, sent as 4.45. A return of the first was accepted too, as -0.66 | Day 5 | Exactly half a cent (U18). Whether a total one cent out is refused (U12) | `the_api_test_day_runs_and_carries_on_after_stopping` |
 
 ### Days
 
@@ -62,18 +66,17 @@ Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that th
 | D2 | takes the totals sorted by type, then currency, then tax ID or money type. ZIMRA's sample has currency last | Days 3 and 4. Days 1 and 2 had too little in them to tell | Whether taxes are sorted by ID or by rate. Both gave the same order | The same |
 | D3 | takes cash before card, which is the order of ZIMRA's numbers and not of the alphabet | Days 3 and 4 | Other ways of paying | The same |
 | D4 | takes money types without the stray `L` in ZIMRA's sample | All days | | The same |
-| D5 | takes totals with the zero ones left out | All days, such as the tax on exempt sales | Whether zeros are refused | The same |
-| D6 | allows several fiscal days on one date | Days 1 to 3 | | `a_whole_test_day_runs_and_can_run_again` |
+| D5 | takes totals with the zero ones left out | Days 1 to 4, such as the tax on exempt sales | Whether zeros are refused | The same |
+| D6 | allows several fiscal days on one date | Days 1 to 3, and days 4 and 5 | | `a_whole_test_day_runs_and_can_run_again` |
 
 ## Not proven yet
 
-"Question" is the number in section 13 of the design. U1 is now R13. **A receipt that FDMS marks Red can't be withdrawn, and its day has to be closed by hand in ZIMRA's portal.** Try one new thing per day, on a test device only, so that a refusal has one possible cause.
+"Question" is the number in section 13 of the design. U1 is now R13, and U2 is R15. **A receipt that FDMS marks Red can't be withdrawn, and its day has to be closed by hand in ZIMRA's portal.** Try one new thing per day, on a test device only, so that a refusal has one possible cause.
 
 ### Can be tried with Tela as it is
 
 | ID | Unknown | Question | How to settle it |
 |---|---|---|---|
-| U2 | Is a price × quantity that needs rounding accepted? | 9 | A sale of 0.333 kg at 1.99, which Tela makes 0.66 |
 | U3 | Is half a cent rounded away from zero on a credit note too? | 9 | Credit the 3.00 without tax of R11. Its tax is -46.5 cents, and Tela sends -0.47 |
 | U4 | Can a credit note change an invoice from an earlier day? | | Issue one the day after |
 | U5 | Are debit notes, discount lines, tax codes, buyers and other ways of paying accepted as Tela sends them? | | One of each, on separate days |
@@ -81,7 +84,8 @@ Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that th
 | U7 | Which counter closes a day without receipts? | 14 | Open a day and close it |
 | U8 | Does the old certificate work until the new one is used? Does renewal work at all? | 16 | `tela renew`, then a normal day. The old certificate needs a separate check |
 | U9 | Does FDMS take receipts that were issued during an outage? | | Disconnect after the day has opened, issue some, and connect again |
-| U10 | Does all this hold for the local API and on Windows? | | A normal day with each |
+| U10 | Does all this hold on Windows? The local API was tried on day 5 | | A normal day there |
+| U18 | Is a price × quantity of exactly half a cent rounded away from zero? | 9 | A sale of 0.5 kg at 0.25. Tela makes it 0.13. Rounding to the even cent makes it 0.12 |
 
 ### Needs a test tool, or something wrong sent on purpose
 

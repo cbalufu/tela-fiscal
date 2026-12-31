@@ -697,3 +697,67 @@ fn the_openapi_file_lists_every_address_and_code() -> Result {
     assert_eq!(all["info"]["version"], env!("CARGO_PKG_VERSION"));
     Ok(())
 }
+
+/// Runs the script for a real test day against this service.
+#[cfg(target_os = "linux")]
+fn api_test_day(rig: &Rig, api: &Api) -> Result<(bool, String)> {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packaging/api_test_day.py"
+    );
+    let ran = std::process::Command::new("python3")
+        .arg(script)
+        .args(["--device", "321", "--port", &api.port.to_string()])
+        .arg("--folder")
+        .arg(&rig.folder)
+        .output()?;
+    let screen = String::from_utf8([ran.stdout, ran.stderr].concat())?;
+    assert!(!screen.contains(&api.token), "{screen}");
+    Ok((ran.status.success(), screen))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_api_test_day_runs_and_carries_on_after_stopping() -> Result {
+    let (rig, api) = ready()?;
+    // Stopped by hand after the first sale, which it then doesn't repeat.
+    assert_eq!(api.post("/v1/devices/321/days", &Value::Null)?.0, 200);
+    let first = json!({
+        "type": "FiscalInvoice", "invoiceNo": "TELA-321-1-API-PLAIN", "currency": "USD",
+        "taxInclusive": true,
+        "lines": [{
+            "name": "Tomatoes, packet", "hsCode": "07020000", "price": "1.10", "quantity": "2",
+            "taxId": 3,
+        }],
+        "payments": [{"type": "Cash", "amount": "2.20"}],
+    });
+    assert_eq!(api.issue("TELA-321-1-API-PLAIN", &first)?.0, 200);
+    let (ok, screen) = api_test_day(&rig, &api)?;
+    assert!(ok, "{screen}");
+    for expected in [
+        "Carrying on with day 1",
+        "0.333 x 1.99 = 0.66, with 0.09 tax",
+        "1.275 x 3.49 = 4.45, with 0.60 tax",
+        "0.333 x -1.99 = -0.66, with -0.09 tax",
+        "ZIMRA closed day 1. The last receipt is 4.",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+    assert_eq!(rig.fake.receipts().len(), 4);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_api_test_day_stops_at_the_first_fault() -> Result {
+    // It finds every signature wrong.
+    let rig = Rig::with(CONFIG, Some(b"another key".to_vec()))?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    let api = Api::start(&rig)?;
+    let (ok, screen) = api_test_day(&rig, &api)?;
+    let marked = "STOP: receipt 1 is accepted_with_errors Red RCPT020";
+    assert!(!ok && screen.contains(marked), "{screen}");
+    assert_eq!(rig.fake.receipts().len(), 1);
+    assert!(!rig.fake.calls().iter().any(|call| call.contains("Close")));
+    Ok(())
+}
