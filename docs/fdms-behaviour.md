@@ -73,7 +73,7 @@ Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that th
 
 | ID | Unknown | Question | How to settle it |
 |---|---|---|---|
-| U2 | Is a price × quantity that needs rounding accepted? | 9 | A sale of 0.333 kg at 1.99, which Tela makes 0.66 |
+| U2 | Is a price × quantity that needs rounding accepted? | 9 | `packaging/api_test_day.py`: 0.333 kg at 1.99, which Tela makes 0.66, 1.275 kg at 3.49, which it makes 4.45, and a return of the first |
 | U3 | Is half a cent rounded away from zero on a credit note too? | 9 | Credit the 3.00 without tax of R11. Its tax is -46.5 cents, and Tela sends -0.47 |
 | U4 | Can a credit note change an invoice from an earlier day? | | Issue one the day after |
 | U5 | Are debit notes, discount lines, tax codes, buyers and other ways of paying accepted as Tela sends them? | | One of each, on separate days |
@@ -81,7 +81,8 @@ Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that th
 | U7 | Which counter closes a day without receipts? | 14 | Open a day and close it |
 | U8 | Does the old certificate work until the new one is used? Does renewal work at all? | 16 | `tela renew`, then a normal day. The old certificate needs a separate check |
 | U9 | Does FDMS take receipts that were issued during an outage? | | Disconnect after the day has opened, issue some, and connect again |
-| U10 | Does all this hold for the local API and on Windows? | | A normal day with each |
+| U10 | Does all this hold for the local API and on Windows? | | The same script for the API, and a normal day on Windows |
+| U18 | Is a price × quantity of exactly half a cent rounded away from zero? | 9 | After U2, a sale of 0.5 kg at 0.25. Tela makes it 0.13. Rounding to the even cent makes it 0.12 |
 
 ### Needs a test tool, or something wrong sent on purpose
 
