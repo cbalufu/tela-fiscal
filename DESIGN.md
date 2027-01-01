@@ -569,7 +569,7 @@ Property that must always hold: **after any crash, timeout or retry, there are n
    1. Sign with a Keystore key. **Passed on 31 December 2026** on a Pixel with Android 17, with the key in its security chip. A run three hours later, in airplane mode, used the same key.
    2. Move what `tela serve` does with a device, apart from HTTP, to `service`, where `ffi` can use it too. An app then makes the same calls as over HTTP, described by the same `openapi.json`, without a network or a token. Where the keys are kept is for the caller to say.
    3. The Kotlin library: register, open, submit, close and status, with sending in the background. It is in `crates/ffi/android/tela`. On every pull request, an emulator runs a day against the fake FDMS: a sale, then a sale and a refund with the connection cut, the app stopped, and the close once the connection is back. Renewing the certificate is still missing, and a phone has no `tela renew`, so that has to come before real use.
-   4. A test day on ZIMRA's test system from a phone. The app for it is in `crates/ffi/android/day`, and makes one of its sales in airplane mode.
+   4. A test day on ZIMRA's test system from a phone. **Passed on 1 January 2027** on a Pixel 6a with Android 17: three sales, one of them in airplane mode, a refund and the close. The app for it is in `crates/ffi/android/day`.
 7. **Offline mode**, Windows TPM, iOS.
 8. **`v1.0`** after real use by outside testers.
 
