@@ -25,7 +25,7 @@ Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that th
 
 Day 5 ran the published `v0.1.1` download for Linux. Every step went through `tela serve`, and each receipt was asked for twice with the same key, which gave the same receipt. So a till can do a whole day through the API. FDMS can't tell the API from the command line, so what it adds about FDMS is only R15.
 
-Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, through the Kotlin library. The phone was registered in place of the computer, with a new key in its secure hardware. That key signed the receipts, the close and the TLS connections. The second receipt was signed with the phone in airplane mode, and waited until the connection was back. What it adds about FDMS is R16.
+Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, through the Kotlin library. The phone was registered in place of the computer, after its activation was reset in ZIMRA's portal, and with a new key in its secure hardware. That key signed the receipts, the close and the TLS connections. The second receipt was signed with the phone in airplane mode, and waited until the connection was back. What it adds about FDMS is R16.
 
 ## Proven
 
@@ -37,7 +37,7 @@ Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, throug
 |---|---|---|---|---|
 | C1 | names the taxpayer and registers a device before that device has a certificate | Registration | | `a_new_device_registers_and_does_a_whole_day` |
 | C2 | issues a certificate for a P-256 key, valid for about six months | Registration | RSA keys | The same |
-| C3 | registers a device again that other software had registered, and reports that software's last closed day | Registration, and again for the phone on day 6, which took over from Tela on a computer | Whether the activation has to be reset first. Nobody recorded that | `a_device_from_other_software_carries_on_from_its_last_day` |
+| C3 | registers a device again that other software had registered, and reports that software's last closed day | Registration, and again for the phone on day 6, which took over from Tela on a computer. For the phone, its activation was reset in ZIMRA's portal first | What FDMS answers without the reset. Whether there was one the first time isn't recorded | `a_device_from_other_software_carries_on_from_its_last_day` |
 | C4 | accepts Tela's TLS connection with the device's certificate, and has a certificate of its own from an authority on Mozilla's list | All days | Which TLS version and cipher were used | `a_new_device_registers_and_does_a_whole_day` |
 | C5 | takes the paths and the `DeviceModelName` and `DeviceModelVersion` headers in section 7.1 of the design | All days | Whether it checks the headers | `each_request_has_the_headers_and_the_exact_body` |
 
