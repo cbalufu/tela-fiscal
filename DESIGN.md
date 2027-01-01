@@ -205,7 +205,7 @@ FDMS config says which mode a device is in, and only a ZIMRA officer can change 
 
 Version 1 supports online mode, including outages. Offline mode comes later.
 
-**An outage can last as long as the day may.** An online device must have a connection to close its day (§2.2), a new day can't open before that (§4.6), and no receipt may be issued after `taxPayerDayMaxHrs` (§9). So a shop that is still offline when its day reaches that limit has to stop selling until the connection is back. Then the queue is sent, the day closes and the next one opens, with nothing lost. A shop that loses its connection before closing in the evening can reach the limit the next morning. Whether ZIMRA allows anything else is question 20.
+**An outage can last as long as the day may.** An online device must have a connection to close its day (§2.2), a new day can't open before that (§4.6), and no receipt may be issued after `taxPayerDayMaxHrs` (§9). So a shop that is still offline when its day reaches that limit has to stop selling until the connection is back. Then the queue is sent, the day closes and the next one opens, with nothing lost. A shop that loses its connection before closing in the evening can reach the limit the next morning. The maintainer decided on 1 January 2027 that Tela stops there, and doesn't close the day on its own. Whether ZIMRA allows anything else is question 20.
 
 While receipts are waiting, the day must not be closed by hand in ZIMRA's portal, because FDMS then refuses them (question 15).
 

@@ -17,6 +17,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.text.DateFormat
 import kotlin.concurrent.thread
 import zw.tela.NewDevice
 import zw.tela.Taxpayer
@@ -32,7 +33,17 @@ private object App {
         tela ?: context.applicationContext.let {
             if (address == null || root == null) Tela.open(it) else Tela.openStandIn(it, address, root)
         }.also { tela = it }
+
+    /** Sends nothing from then on, until it is opened again. */
+    @Synchronized
+    fun close() {
+        tela?.close()
+        tela = null
+    }
 }
+
+/** How long the receipts of a long outage wait. The day itself lasts 24 hours. */
+private const val OUTAGE = 3 * 60 * 60 * 1000L
 
 /**
  * Registers a device on ZIMRA's TEST system, and runs [TestDay] with it. To try the screen
@@ -50,6 +61,7 @@ class DayActivity : Activity() {
     private lateinit var activation: EditText
     private lateinit var start: Button
     private lateinit var renew: Button
+    private lateinit var outage: Button
     private lateinit var report: TextView
     private lateinit var copy: Button
     private lateinit var scroll: ScrollView
@@ -79,6 +91,7 @@ class DayActivity : Activity() {
             text = "Renew the certificate, then run a day"
             setOnClickListener { confirmRenewing() }
         }
+        outage = Button(this).apply { setOnClickListener { outage() } }
         report = TextView(this).apply {
             textSize = 16f
             setPadding(0, padding, 0, padding)
@@ -95,7 +108,7 @@ class DayActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, padding, padding, padding)
-            listOf(form, start, renew, report, copy).forEach(::addView)
+            listOf(form, start, renew, outage, report, copy).forEach(::addView)
         }
         scroll = ScrollView(this).apply {
             // Keeps clear of the status bar and the title.
@@ -104,7 +117,7 @@ class DayActivity : Activity() {
         }
         setContentView(scroll)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        show(getString(R.string.intro))
+        show(if (since() == 0L) getString(R.string.intro) else waiting())
     }
 
     private fun field(label: String, type: Int) = EditText(this).apply {
@@ -118,6 +131,15 @@ class DayActivity : Activity() {
     /** Whether ZIMRA no longer takes the certificate that is here. */
     private fun refused(): Boolean = settings.getBoolean("refused", false)
 
+    /** When the receipts of a long outage were signed, or 0 if there is none going on. */
+    private fun since(): Long = settings.getLong("outage", 0)
+
+    private fun time(at: Long) =
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(at)
+
+    private fun waiting() = "A long outage is going on. Its receipts stay on this phone until you " +
+        "come back. Come back after ${time(since() + OUTAGE)}, and tap Finish the long outage."
+
     private fun registering() = registered() == 0 || refused()
 
     private fun show(first: String) {
@@ -127,7 +149,12 @@ class DayActivity : Activity() {
 
     private fun buttons() {
         form.visibility = if (registering()) View.VISIBLE else View.GONE
-        renew.visibility = if (registering()) View.GONE else View.VISIBLE
+        // Anything else would send the receipts of a long outage too early.
+        val others = if (since() == 0L || refused()) View.VISIBLE else View.GONE
+        start.visibility = others
+        renew.visibility = if (registering()) View.GONE else others
+        outage.visibility = if (registering()) View.GONE else View.VISIBLE
+        outage.text = if (since() == 0L) "Start a long outage" else "Finish the long outage"
         start.text = when {
             refused() -> "Register this phone again"
             registering() -> "Register this phone"
@@ -158,6 +185,7 @@ class DayActivity : Activity() {
     private fun work(act: () -> Unit) {
         start.isEnabled = false
         renew.isEnabled = false
+        outage.isEnabled = false
         copy.visibility = View.GONE
         thread {
             try {
@@ -181,6 +209,7 @@ class DayActivity : Activity() {
                 buttons()
                 start.isEnabled = true
                 renew.isEnabled = true
+                outage.isEnabled = true
                 copy.visibility = View.VISIBLE
             }
         }
@@ -192,6 +221,34 @@ class DayActivity : Activity() {
         work {
             TestDay(tela(), registered(), records("issued"), Phone(), ::say).run()
             say("PASSED. The whole day worked from this phone.")
+        }
+    }
+
+    private fun outage() {
+        if (since() == 0L) return startOutage()
+        if (System.currentTimeMillis() < since() + OUTAGE) return show(waiting())
+        show("The end of a long outage, on ZIMRA's TEST system. The receipts were signed at ${time(since())}.")
+        work {
+            if (!Phone().isOn()) throw Stopped("Turn the connection on first, then tap the button again.")
+            say("The connection is back at ${time(System.currentTimeMillis())}.")
+            TestDay(tela(), registered(), records("issued"), Phone(), ::say).endOutage()
+            settings.edit().remove("outage").commit()
+            say("PASSED. ZIMRA accepted everything that had waited.")
+        }
+    }
+
+    private fun startOutage() {
+        show("A long outage, on ZIMRA's TEST system. Android ${Build.VERSION.RELEASE}, ${Build.MODEL}.")
+        work {
+            TestDay(tela(), registered(), records("issued"), Phone(), ::say).startOutage()
+            settings.edit().putLong("outage", System.currentTimeMillis()).commit()
+            // Before the person turns the connection on, or the receipts wouldn't be late.
+            App.close()
+            say(
+                "You can turn the connection back on now, and use the phone as usual. This app " +
+                    "sends nothing until you come back.",
+            )
+            say(waiting())
         }
     }
 
