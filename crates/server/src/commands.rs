@@ -524,27 +524,20 @@ fn renew(
     let Ready {
         device, connection, ..
     } = ready;
-    let status = device.fdms_status(&connection).map_err(explained)?;
-    if status.day != FdmsDay::Closed {
-        return Err("a fiscal day is open; close it before renewing the certificate".into());
-    }
-    let certificate = engine
-        .renew_certificate(&device, &connection)
-        .map_err(explained)?;
+    let environment = setup::registered(&engine, device.id())?.0.environment;
+    let (certificate, connection) =
+        setup::renew(&engine, &server(environment), &device, &connection).map_err(|error| {
+            match error {
+                EngineError::DayAlreadyOpen => {
+                    "a fiscal day is open; close it before renewing the certificate".into()
+                }
+                other => explained(other),
+            }
+        })?;
     person.tell(&format!(
         "Renewed. The new certificate is valid until {}.",
         certificate.valid_till()
     ));
-    // ZIMRA refuses the old certificate from here on.
-    let registration = engine
-        .registration(device.id())?
-        .ok_or(EngineError::NotRegistered(device.id()))?;
-    let connection = Connection::to_server(
-        &server(registration.environment),
-        &registration,
-        &certificate,
-        device.signer(),
-    )?;
     show(&device, &connection, &certificate, person)
 }
 

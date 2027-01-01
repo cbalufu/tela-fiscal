@@ -74,6 +74,9 @@ class DayInstrumentation : Instrumentation() {
             "sold without a day"
         }
         expect(tela.openDay(DEVICE).fiscalDayNo == 1) { "not day 1" }
+        expect(refusal { tela.renewCertificate(DEVICE) }.code == "day_already_open") {
+            "renewed with a day open"
+        }
         val sold = tela.submit(DEVICE, SALE, sale("INV-1"))
         expect(sold.total.compareTo(BigDecimal("11.55")) == 0) { "$sold" }
         expect(sold.taxes.single().taxAmount == BigDecimal("1.55")) { "$sold" }
@@ -122,6 +125,12 @@ class DayInstrumentation : Instrumentation() {
             val status = tela.status(DEVICE)
             expect(status.day?.state == Status.Day.State.CLOSED) { "$status" }
             expect(status.lastReceiptGlobalNo == 3) { "$status" }
+
+            // The key in the phone signs the request. The next day needs the new certificate,
+            // because the stand-in refuses the old one from here on.
+            val renewed = tela.renewCertificate(DEVICE)
+            expect(renewed.day?.state == Status.Day.State.CLOSED) { "$renewed" }
+            expect(renewed.lastReceiptGlobalNo == 3) { "$renewed" }
         }
     }
 

@@ -845,3 +845,144 @@ fn a_device_that_lost_its_key_can_be_registered_again() -> Result {
     service.close();
     Ok(())
 }
+
+const RENEW: &str = "/v1/devices/321/certificate/renew";
+
+/// Opens a day, sells something and closes it, so every kind of call is made.
+fn trade_for_a_day(api: &Api, invoice_no: &str) -> Result {
+    let (status, day) = api.post("/v1/devices/321/days", &Value::Null)?;
+    assert_eq!(status, 200, "{day}");
+    assert_eq!(api.issue(invoice_no, &sale(invoice_no))?.0, 200);
+    api.all_sent()?;
+    for _ in 0..100 {
+        let (status, answer) = api.post("/v1/devices/321/days/current/close", &Value::Null)?;
+        match status {
+            200 => return Ok(()),
+            202 => std::thread::sleep(Duration::from_millis(50)),
+            _ => return Err(answer.to_string().into()),
+        }
+    }
+    Err("the day doesn't close".into())
+}
+
+#[test]
+fn a_certificate_is_renewed_while_the_service_runs() -> Result {
+    let (rig, api) = ready()?;
+    trade_for_a_day(&api, "INV-1")?;
+    let issued = || {
+        let seen = rig.fdms.seen();
+        seen.iter()
+            .filter(|it| it.line.contains("IssueCertificate"))
+            .count()
+    };
+
+    // Not while a day is open, and FDMS isn't even asked.
+    assert_eq!(api.post("/v1/devices/321/days", &Value::Null)?.0, 200);
+    let (status, answer) = api.post(RENEW, &Value::Null)?;
+    assert_eq!((status, &answer["code"]), (409, &json!("day_already_open")));
+    assert_eq!(issued(), 0);
+    api.all_sent()?;
+    while api
+        .post("/v1/devices/321/days/current/close", &Value::Null)?
+        .0
+        == 202
+    {}
+
+    let (status, answer) = api.post(RENEW, &Value::Null)?;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(issued(), 1);
+    // The stand-in only takes the new certificate now, and everything uses it.
+    trade_for_a_day(&api, "INV-2")?;
+    Ok(())
+}
+
+#[test]
+fn renewing_can_be_repeated_if_fdms_never_got_it() -> Result {
+    let (rig, api) = ready()?;
+    for trouble in [Trouble::Lost, Trouble::Refused(503)] {
+        rig.fdms.trouble(trouble);
+        assert!(api.post(RENEW, &Value::Null)?.0 >= 500);
+    }
+    assert_eq!(api.post(RENEW, &Value::Null)?.0, 200);
+    trade_for_a_day(&api, "INV-1")
+}
+
+#[test]
+fn a_device_whose_new_certificate_got_lost_is_registered_again() -> Result {
+    for trouble in [Trouble::AnswerLost, Trouble::WrongKey] {
+        let (rig, api) = ready()?;
+        trade_for_a_day(&api, "INV-1")?;
+        rig.fdms.trouble(trouble);
+        assert!(api.post(RENEW, &Value::Null)?.0 >= 500);
+
+        // The stand-in takes only the new one, which never got here.
+        let (_, answer) = api.post(RENEW, &Value::Null)?;
+        assert_eq!(answer["code"], "fdms_refused");
+        assert_eq!(answer["fdmsStatus"], 401);
+        let message = answer["message"].as_str().unwrap_or_default();
+        assert!(message.contains("Reset Device Activation"), "{message}");
+
+        let mut device = json!({
+            "deviceId": 321, "serialNo": "SN-1", "modelName": "Server", "modelVersion": "v1",
+            "activationKey": KEY,
+        });
+        // No day opens that FDMS would know nothing about.
+        assert_eq!(
+            api.post("/v1/devices/321/days", &Value::Null)?.1["fdmsStatus"],
+            401
+        );
+
+        let (status, answer) = api.post("/v1/devices", &device)?;
+        assert_eq!((status, &answer["fdmsCode"]), (502, &json!("DEV02")));
+        rig.fdms.reset_activation();
+        let (_, answer) = api.post("/v1/devices", &device)?;
+        assert_eq!(answer["code"], "taxpayer_not_confirmed");
+        device["taxpayerTin"] = TIN.into();
+        let (status, answer) = api.post("/v1/devices", &device)?;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["lastReceiptGlobalNo"], 1);
+        assert_eq!(api.post("/v1/devices", &device)?.1["code"], "device_exists");
+        trade_for_a_day(&api, "INV-2")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_renewed_certificate_is_still_there_after_starting_again() -> Result {
+    let rig = Rig::new()?;
+    assert!(rig.run(REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?.0);
+    let service = start(&rig, |_| {})?;
+    let (status, answer) = ask(&service, RENEW, None, &json!({}))?;
+    assert_eq!(status, 200, "{answer}");
+    service.close();
+    drop(service);
+    let (ok, screen) = rig.run("status --device 321", &[PASSPHRASE])?;
+    assert!(ok, "{screen}");
+    Ok(())
+}
+
+#[test]
+fn registering_again_sends_what_was_waiting() -> Result {
+    let (rig, api) = ready()?;
+    assert_eq!(api.post("/v1/devices/321/days", &Value::Null)?.0, 200);
+    api.all_sent()?;
+    // Someone registers it on another machine, in the middle of the day.
+    rig.fdms.reset_activation();
+    let elsewhere = rig.folder.join("elsewhere");
+    let elsewhere = elsewhere.to_str().ok_or("bad path")?;
+    rig.run_in(elsewhere, REGISTER, &[KEY, "yes", PASSPHRASE, PASSPHRASE])?;
+    assert_eq!(api.issue("INV-1", &sale("INV-1"))?.0, 200);
+    let status = api.wait_for(|status| !status["queue"]["problem"].is_null())?;
+    assert_eq!(status["queue"]["problem"]["fdmsStatus"], 401);
+
+    rig.fdms.reset_activation();
+    let device = json!({
+        "deviceId": 321, "serialNo": "SN-1", "modelName": "Server", "modelVersion": "v1",
+        "activationKey": KEY, "taxpayerTin": TIN,
+    });
+    let (status, answer) = api.post("/v1/devices", &device)?;
+    assert_eq!(status, 200, "{answer}");
+    api.all_sent()?;
+    assert_eq!(rig.fake.receipts().len(), 1);
+    Ok(())
+}
