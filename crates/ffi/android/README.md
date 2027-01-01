@@ -2,7 +2,7 @@
 
 A Kotlin library that puts Tela inside an app. It issues fiscal receipts on the phone, with or without a connection, and sends them to ZIMRA in the background. It does what `tela serve` does on a computer, without a network port or a token.
 
-**For ZIMRA's test system only.** One phone has done a whole day with it there, and nobody has used it in a real app yet. Renewing a device's certificate has only been tested against a stand-in for ZIMRA. It isn't published anywhere: build it, and add `tela/build/outputs/aar/tela-release.aar` to your app.
+**For ZIMRA's test system only.** One phone has done whole days with it there and renewed its certificate, and nobody has used it in a real app yet. It isn't published anywhere: build it, and add `tela/build/outputs/aar/tela-release.aar` to your app.
 
 Not affiliated with or endorsed by ZIMRA.
 

@@ -49,6 +49,7 @@ class DayActivity : Activity() {
     private lateinit var last: EditText
     private lateinit var activation: EditText
     private lateinit var start: Button
+    private lateinit var renew: Button
     private lateinit var report: TextView
     private lateinit var copy: Button
     private lateinit var scroll: ScrollView
@@ -74,6 +75,10 @@ class DayActivity : Activity() {
             }
         }
         start = Button(this).apply { setOnClickListener { begin() } }
+        renew = Button(this).apply {
+            text = "Renew the certificate, then run a day"
+            setOnClickListener { confirmRenewing() }
+        }
         report = TextView(this).apply {
             textSize = 16f
             setPadding(0, padding, 0, padding)
@@ -90,7 +95,7 @@ class DayActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, padding, padding, padding)
-            listOf(form, start, report, copy).forEach(::addView)
+            listOf(form, start, renew, report, copy).forEach(::addView)
         }
         scroll = ScrollView(this).apply {
             // Keeps clear of the status bar and the title.
@@ -110,10 +115,29 @@ class DayActivity : Activity() {
 
     private fun registered(): Int = settings.getInt("device", 0)
 
+    /** Whether ZIMRA no longer takes the certificate that is here. */
+    private fun refused(): Boolean = settings.getBoolean("refused", false)
+
+    private fun registering() = registered() == 0 || refused()
+
     private fun show(first: String) {
         report.text = first
-        form.visibility = if (registered() == 0) View.VISIBLE else View.GONE
-        start.text = if (registered() == 0) "Register this phone" else "Run the test day"
+        buttons()
+    }
+
+    private fun buttons() {
+        form.visibility = if (registering()) View.VISIBLE else View.GONE
+        renew.visibility = if (registering()) View.GONE else View.VISIBLE
+        start.text = when {
+            refused() -> "Register this phone again"
+            registering() -> "Register this phone"
+            else -> "Run the test day"
+        }
+        if (refused()) {
+            device.setText(registered().toString())
+            // Tela knows it, from its own receipts.
+            last.visibility = View.GONE
+        }
     }
 
     private fun say(line: String) = runOnUiThread {
@@ -133,6 +157,7 @@ class DayActivity : Activity() {
     /** Does slow work away from the screen, and says how it went. */
     private fun work(act: () -> Unit) {
         start.isEnabled = false
+        renew.isEnabled = false
         copy.visibility = View.GONE
         thread {
             try {
@@ -141,22 +166,54 @@ class DayActivity : Activity() {
                 say("${stopped.message}")
             } catch (refused: TelaException) {
                 say("Tela refused: ${refused.code}: ${refused.message}")
+                if (refused.fdmsStatus == 401) {
+                    settings.edit().putBoolean("refused", true).commit()
+                    say(
+                        "ZIMRA no longer takes this phone's certificate. Choose Reset Device " +
+                            "Activation for the device in ZIMRA's portal. Then fill in the form " +
+                            "above, and register this phone again. Don't uninstall the app.",
+                    )
+                }
             } catch (error: Exception) {
                 say("FAILED: $error")
             }
             runOnUiThread {
+                buttons()
                 start.isEnabled = true
+                renew.isEnabled = true
                 copy.visibility = View.VISIBLE
             }
         }
     }
 
     private fun begin() {
-        if (registered() == 0) return register(null)
+        if (registering()) return register(null)
         show("Tela test day, on ZIMRA's TEST system. Android ${Build.VERSION.RELEASE}, ${Build.MODEL}.")
         work {
             TestDay(tela(), registered(), records("issued"), Phone(), ::say).run()
             say("PASSED. The whole day worked from this phone.")
+        }
+    }
+
+    private fun confirmRenewing() {
+        AlertDialog.Builder(this)
+            .setTitle("Replace the certificate?")
+            .setMessage(
+                "ZIMRA gives this phone a new certificate, and may stop taking the old one at " +
+                    "once. The key stays the same.\n\n" +
+                    "If ZIMRA's answer gets lost, the device may have to be reset in its portal.",
+            )
+            .setPositiveButton("Renew") { _, _ -> renewAndRun() }
+            .setNegativeButton("Cancel") { _, _ -> show("Not renewed. Nothing has changed.") }
+            .show()
+    }
+
+    private fun renewAndRun() {
+        show("Renewing on ZIMRA's TEST system. Android ${Build.VERSION.RELEASE}, ${Build.MODEL}.")
+        work {
+            renew(tela(), registered(), ::say)
+            TestDay(tela(), registered(), records("issued"), Phone(), ::say, cutting = false).run()
+            say("PASSED. The certificate was renewed, and a whole day worked with the new one.")
         }
     }
 
@@ -181,7 +238,7 @@ class DayActivity : Activity() {
                 // The app was stopped right after registering.
                 if (refused.code != "device_exists") throw refused
             }
-            settings.edit().putInt("device", number).commit()
+            settings.edit().putInt("device", number).remove("refused").commit()
             runOnUiThread {
                 activation.text.clear()
                 show("This phone is registered. Its key can't leave it, so don't uninstall the app.")

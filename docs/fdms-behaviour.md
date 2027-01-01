@@ -8,7 +8,7 @@ What is said about signing texts relies on FDMS checking the signatures, as §8.
 
 ## The runs
 
-All on ZIMRA's test system. Days 1 to 5 were on Linux: days 1 to 3 on 30 December 2026, and days 4 and 5 on 31 December. Day 6 was on an Android phone, on 1 January 2027. Days 1 to 4 ran `tela test-day`. Day 5 ran `packaging/api_test_day.py`, which uses the local API. Day 6 ran the app in `crates/ffi/android/day`. The device was in online mode and signed with a P-256 key. Other software had used it before.
+All on ZIMRA's test system. Days 1 to 5 were on Linux: days 1 to 3 on 30 December 2026, and days 4 and 5 on 31 December. Days 6 and 7 were on an Android phone, on 1 January 2027. Days 1 to 4 ran `tela test-day`. Day 5 ran `packaging/api_test_day.py`, which uses the local API. Days 6 and 7 ran the app in `crates/ffi/android/day`. The device was in online mode and signed with a P-256 key. Other software had used it before.
 
 | Run | Currencies | Taxes | Paid by | Receipts |
 |---|---|---|---|---|
@@ -18,14 +18,17 @@ All on ZIMRA's test system. Days 1 to 5 were on Linux: days 1 to 3 on 30 Decembe
 | Day 4 | USD and ZWG | Exempt and 15.5% | The same as day 3 | 6 |
 | Day 5 | USD | 15.5% | Cash | 4 |
 | Day 6 | USD | 15.5% | Cash | 4 |
+| Day 7 | USD | 15.5% | Cash | 4 |
 
-FDMS accepted all 26 receipts without validation errors, and closed each day without anyone using ZIMRA's portal.
+FDMS accepted all 30 receipts without validation errors, and closed each day without anyone using ZIMRA's portal.
 
 Day 4 repeated day 3 with `v0.1.1`, built from its source, in the folder that the earlier version had used. So it shows that the update carries on correctly. It shows nothing new about FDMS.
 
 Day 5 ran the published `v0.1.1` download for Linux. Every step went through `tela serve`, and each receipt was asked for twice with the same key, which gave the same receipt. So a till can do a whole day through the API. FDMS can't tell the API from the command line, so what it adds about FDMS is only R15.
 
 Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, through the Kotlin library. The phone was registered in place of the computer, after its activation was reset in ZIMRA's portal, and with a new key in its secure hardware. That key signed the receipts, the close and the TLS connections. The second receipt was signed with the phone in airplane mode, and waited until the connection was back. What it adds about FDMS is R16.
+
+Day 7 issued the same receipts from the same phone, all online, seconds after its certificate was renewed with the same key. Every call of that day used the new certificate. What it adds about FDMS is C6.
 
 ## Proven
 
@@ -36,10 +39,11 @@ Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, throug
 | ID | FDMS | Seen on | It doesn't show | Kept by |
 |---|---|---|---|---|
 | C1 | names the taxpayer and registers a device before that device has a certificate | Registration | | `a_new_device_registers_and_does_a_whole_day` |
-| C2 | issues a certificate for a P-256 key, valid for about six months | Registration | RSA keys | The same |
+| C2 | issues a certificate for a P-256 key, valid for about six months | Registration, and the renewal before day 7 | RSA keys | The same |
 | C3 | registers a device again that other software had registered, and reports that software's last closed day | Registration, and again for the phone on day 6, which took over from Tela on a computer. For the phone, its activation was reset in ZIMRA's portal first | What FDMS answers without the reset. Whether there was one the first time isn't recorded | `a_device_from_other_software_carries_on_from_its_last_day` |
 | C4 | accepts Tela's TLS connection with the device's certificate, and has a certificate of its own from an authority on Mozilla's list | All days | Which TLS version and cipher were used | `a_new_device_registers_and_does_a_whole_day` |
 | C5 | takes the paths and the `DeviceModelName` and `DeviceModelVersion` headers in section 7.1 of the design | All days | Whether it checks the headers | `each_request_has_the_headers_and_the_exact_body` |
+| C6 | renews a certificate while no day is open, and takes the new one at once for a whole day. The new one is valid for about six months from the renewal, so the time left on the old one is not added | Before day 7, hours after the device was registered | Whether the old certificate still works (U8). Renewing one that is about to end, or has ended | `a_certificate_is_renewed_while_the_service_runs` |
 
 ### Receipts
 
@@ -49,7 +53,7 @@ Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, throug
 | R2 | ECDSA signatures sent as DER | All days | Whether raw signatures are refused | `an_ecdsa_signature_covers_the_signing_string_hashed_once` |
 | R3 | no previous hash in the first receipt of a day, even when the device has issued receipts before | All days | | `first_receipt_of_a_day_signs_no_previous_hash` |
 | R4 | the previous receipt's hash in every later receipt of the day | All days | | The same |
-| R5 | an empty percentage for exempt, `0.00` for 0% and `15.50` for 15.5% in the signing text | Exempt on days 1 to 4, 0% on days 1 and 2, 15.5% on days 3 to 6 | | `exempt_and_zero_rated_sign_differently`, `percentages_always_have_two_decimals` |
+| R5 | an empty percentage for exempt, `0.00` for 0% and `15.50` for 15.5% in the signing text | Exempt on days 1 to 4, 0% on days 1 and 2, 15.5% on days 3 to 7 | | `exempt_and_zero_rated_sign_differently`, `percentages_always_have_two_decimals` |
 | R6 | receipt numbers that carry on from other software, and from one day to the next, while the day's own counter restarts at 1 | All days | | `a_device_from_other_software_carries_on_from_its_last_day`, `receipts_are_numbered_chained_and_queued` |
 | R7 | a credit note for part of an invoice, with negative prices, totals and payments | All days | A note for an invoice from an earlier day | `the_saved_requests_have_the_fields_fdms_lists` |
 | R8 | a credit note that names its invoice by device, day and receipt number, without FDMS's own receipt ID | All days | The same | The same |
@@ -57,9 +61,9 @@ Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, throug
 | R10 | tax worked out once on the sum of the lines: 3.33 and 4.44 at 15.5% gave 1.04, where rounding each line gives 1.05 | Days 3 and 4 | Whether 1.05 is refused | `tax_is_rounded_once_for_each_tax_not_on_each_line` |
 | R11 | half a cent of tax rounded up: 3.00 without tax at 15.5% is 46.5 cents, sent as 0.47 | Days 3 and 4 | Whether 0.46 is refused | `a_whole_test_day_runs_and_can_run_again` |
 | R12 | receipts without a buyer or a tax code | All days | Receipts with them | `receipts_are_numbered_chained_and_queued` |
-| R13 | the QR link, made from the raw signature bytes. ZIMRA's site shows all 20 receipts of days 1 to 3, 5 and 6 as valid. With one digit of the code changed, it says that the invoice isn't received yet | The links of days 1 to 3 and 5, opened on 31 December 2026, and of day 6, opened on 1 January 2027 | | `qr_data_matches_a_published_receipt` |
-| R14 | the link between a credit note and its invoice. ZIMRA's site lists the right credited amount on all seven invoices that have a note | The same | | `the_saved_requests_have_the_fields_fdms_lists` |
-| R15 | a line total rounded to the cent from price × quantity: 1.99 × 0.333 is 0.66267, sent as 0.66, and 3.49 × 1.275 is 4.44975, sent as 4.45. A return of the first was accepted too, as -0.66 | Days 5 and 6 | Exactly half a cent (U18). Whether a total one cent out is refused (U12) | `the_api_test_day_runs_and_carries_on_after_stopping` |
+| R13 | the QR link, made from the raw signature bytes. ZIMRA's site shows all 24 receipts of days 1 to 3 and 5 to 7 as valid. With one digit of the code changed, it says that the invoice isn't received yet | The links of days 1 to 3 and 5, opened on 31 December 2026, and of days 6 and 7, opened on 1 January 2027 | | `qr_data_matches_a_published_receipt` |
+| R14 | the link between a credit note and its invoice. ZIMRA's site lists the right credited amount on all eight invoices that have a note | The same | | `the_saved_requests_have_the_fields_fdms_lists` |
+| R15 | a line total rounded to the cent from price × quantity: 1.99 × 0.333 is 0.66267, sent as 0.66, and 3.49 × 1.275 is 4.44975, sent as 4.45. A return of the first was accepted too, as -0.66 | Days 5 to 7 | Exactly half a cent (U18). Whether a total one cent out is refused (U12) | `the_api_test_day_runs_and_carries_on_after_stopping` |
 | R16 | a receipt signed without a connection and sent once it was back, followed by later ones | Day 6, for one receipt and a few seconds | A longer outage, or more receipts waiting (U9) | The emulator's test day in `crates/ffi/android/test.sh` |
 
 ### Days
@@ -71,11 +75,11 @@ Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, throug
 | D3 | takes cash before card, which is the order of ZIMRA's numbers and not of the alphabet | Days 3 and 4 | Other ways of paying | The same |
 | D4 | takes money types without the stray `L` in ZIMRA's sample | All days | | The same |
 | D5 | takes totals with the zero ones left out | Days 1 to 4, such as the tax on exempt sales | Whether zeros are refused | The same |
-| D6 | allows several fiscal days on one date | Days 1 to 3, and days 4 and 5 | | `a_whole_test_day_runs_and_can_run_again` |
+| D6 | allows several fiscal days on one date | Days 1 to 3, days 4 and 5, and days 6 and 7 | | `a_whole_test_day_runs_and_can_run_again` |
 
 ## Not proven yet
 
-"Question" is the number in section 13 of the design. U1 is now R13, and U2 is R15. **A receipt that FDMS marks Red can't be withdrawn, and its day has to be closed by hand in ZIMRA's portal.** Try one new thing per day, on a test device only, so that a refusal has one possible cause.
+"Question" is the number in section 13 of the design. U1 is now R13, U2 is R15, and part of U8 is C6. **A receipt that FDMS marks Red can't be withdrawn, and its day has to be closed by hand in ZIMRA's portal.** Try one new thing per day, on a test device only, so that a refusal has one possible cause.
 
 ### Can be tried with Tela as it is
 
@@ -86,7 +90,6 @@ Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, throug
 | U5 | Are debit notes, discount lines, tax codes, buyers and other ways of paying accepted as Tela sends them? | | One of each, on separate days |
 | U6 | Does a day sign the date it opened, and not the date it closed? | | Open before midnight and close after |
 | U7 | Which counter closes a day without receipts? | 14 | Open a day and close it |
-| U8 | Does the old certificate work until the new one is used? Does renewal work at all? | 16 | `tela renew`, or the same from the API or a phone, then a normal day. The old certificate needs a separate check |
 | U9 | Does FDMS take receipts from a longer outage, and several at once? One that waited for seconds is R16 | | Disconnect after the day has opened, issue some, and connect again hours later |
 | U10 | Does all this hold on Windows? The local API was tried on day 5 | | A normal day there |
 | U18 | Is a price × quantity of exactly half a cent rounded away from zero? | 9 | A sale of 0.5 kg at 0.25. Tela makes it 0.13. Rounding to the even cent makes it 0.12 |
@@ -95,6 +98,7 @@ Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, throug
 
 | ID | Unknown | Question | What it needs |
 |---|---|---|---|
+| U8 | Does the old certificate still work after a renewal, or until the new one is used? | 16 | A call with the old certificate after renewing, which Tela never makes, or a renewal whose answer gets lost |
 | U11 | Does sending a receipt again return the first answer, and does that repeat its validation errors? | 13 | Sending the saved request twice, for a clean receipt and for one with errors |
 | U12 | How big a difference in tax or totals is allowed? | 9 | Receipts one cent out, then two |
 | U13 | Are raw ECDSA signatures refused? | 1 | One receipt with a raw signature |

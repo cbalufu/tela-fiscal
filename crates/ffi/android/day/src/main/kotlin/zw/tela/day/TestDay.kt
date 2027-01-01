@@ -29,8 +29,28 @@ interface Connection {
 }
 
 /**
+ * Replaces the device's certificate. ZIMRA takes only the latest one, so a [TestDay]
+ * afterwards shows whether the new one works.
+ */
+fun renew(tela: Tela, device: Int, say: (String) -> Unit) {
+    say("The certificate now is valid until ${tela.status(device).certificate.validTill}.")
+    say("Asking ZIMRA for a new certificate.")
+    val renewed = try {
+        tela.renewCertificate(device)
+    } catch (refused: TelaException) {
+        if (refused.code != "fdms_no_answer") throw refused
+        throw Stopped(
+            "ZIMRA didn't answer: ${refused.message}\n" +
+                "It may have made a new certificate that never got here. Copy this result, then " +
+                "tap the same button again. That shows whether ZIMRA still takes the old one.",
+        )
+    }
+    say("RENEWED. The new certificate is valid until ${renewed.certificate.validTill}.")
+}
+
+/**
  * A whole fiscal day on ZIMRA's test system, for a registered device. It issues the same
- * receipts as `packaging/api_test_day.py`, one of them without a connection.
+ * receipts as `packaging/api_test_day.py`, one of them without a connection if [cutting].
  *
  * It stops at the first receipt that ZIMRA finds fault with. If something else stops it, run
  * it again: it carries on with the same day, and no receipt is issued twice.
@@ -42,6 +62,7 @@ class TestDay(
     private val issued: SharedPreferences,
     private val connection: Connection,
     private val say: (String) -> Unit,
+    private val cutting: Boolean = true,
 ) {
     fun run() {
         val status = tela.status(device)
@@ -62,7 +83,7 @@ class TestDay(
             issue(no, "PLAIN", receipt("Tomatoes, packet", tax, "1.10", "2", "2.20"))
             // 0.66267 goes down, and 4.44975 goes up.
             val down = receipt("Tomatoes, per kg", tax, "1.99", "0.333", "0.66")
-            val sold = issue(no, "OFFLINE", down, offline = true)
+            val sold = issue(no, "OFFLINE", down, offline = cutting)
             issue(no, "UP", receipt("Tomatoes, per kg", tax, "3.49", "1.275", "4.45"))
             issue(no, "RETURN", receipt("Tomatoes, per kg", tax, "-1.99", "0.333", "-0.66", sold))
         }

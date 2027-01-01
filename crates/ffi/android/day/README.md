@@ -14,6 +14,14 @@ Registering needs a one-time activation key for a device on ZIMRA's test system.
 
 If it stops because ZIMRA didn't answer, run it again later. It carries on with the same day and repeats nothing. If it says **STOP**, leave it as it is: ZIMRA found something wrong, and that has to be looked at first.
 
+## Renew the certificate
+
+**Renew the certificate, then run a day** gets a new certificate from ZIMRA, and then runs a day with it, all online. It does this only after you tap **Renew** in the box that follows, and only when no day is open.
+
+- **If ZIMRA doesn't answer**, tap the button again. If ZIMRA still takes the old certificate, it simply renews.
+- **If ZIMRA no longer takes it**, the app says so and shows the form again. Choose Reset Device Activation in ZIMRA's portal, then register the phone again with a new activation key. Its key and records stay.
+- **If it renewed but the day stopped** because of the connection, use **Run the test day** to carry on.
+
 **Don't uninstall the app** while the device is still needed. That deletes the device's key, and it then has to be registered again.
 
 ## Without ZIMRA

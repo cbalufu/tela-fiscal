@@ -125,18 +125,16 @@ class DayInstrumentation : Instrumentation() {
             val status = tela.status(DEVICE)
             expect(status.day?.state == Status.Day.State.CLOSED) { "$status" }
             expect(status.lastReceiptGlobalNo == 3) { "$status" }
-
-            // The key in the phone signs the request. The next day needs the new certificate,
-            // because the stand-in refuses the old one from here on.
-            val renewed = tela.renewCertificate(DEVICE)
-            expect(renewed.day?.state == Status.Day.State.CLOSED) { "$renewed" }
-            expect(renewed.lastReceiptGlobalNo == 3) { "$renewed" }
         }
     }
 
     /** The day that a person runs from the screen. `test.sh` stands in for them. */
     private fun testDay() = open().use { tela ->
         val lines = mutableListOf<String>()
+        // The key in the phone signs the request. The day needs the new certificate, because
+        // the stand-in refuses the old one from here on.
+        renew(tela, DEVICE, lines::add)
+        expect(tela.status(DEVICE).lastReceiptGlobalNo == 3) { "$lines" }
         val issued = targetContext.getSharedPreferences("issued-stand-in", 0)
         TestDay(tela, DEVICE, issued, Script(), lines::add).run()
         expect("the receipt waits on the phone" in lines.joinToString()) { "$lines" }
