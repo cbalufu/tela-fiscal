@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::error::Error;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -86,6 +86,7 @@ struct State {
     trouble: VecDeque<Trouble>,
     seen: Vec<Seen>,
     date: Option<String>,
+    silent: bool,
 }
 
 #[derive(Deserialize)]
@@ -151,6 +152,7 @@ impl HttpsFdms {
                 trouble: VecDeque::new(),
                 seen: Vec::new(),
                 date: None,
+                silent: false,
             }),
             device,
             issuer,
@@ -195,6 +197,12 @@ impl HttpsFdms {
         self.shared.state().date = Some(date.to_owned());
     }
 
+    /// Takes requests from now on, but answers none, like a network that is on
+    /// but leads nowhere. Or answers again.
+    pub fn stay_silent(&self, silent: bool) {
+        self.shared.state().silent = silent;
+    }
+
     /// Every request so far.
     pub fn seen(&self) -> Vec<Seen> {
         self.shared.state().seen.clone()
@@ -218,6 +226,11 @@ impl Shared {
                 .and_then(|chain| chain.first())
                 .map(|certificate| certificate.as_ref().to_vec());
             self.state().seen.push(seen.clone());
+            if self.state().silent {
+                // Until the other side gives up.
+                stream.read_to_end(&mut Vec::new())?;
+                return Ok(());
+            }
             let Some((status, body)) = self.answer(&seen, caller.as_deref()) else {
                 return Ok(());
             };
@@ -367,7 +380,7 @@ fn read_request(stream: &mut impl BufRead) -> Result<Option<Seen>, Box<dyn Error
         .find(|(name, _)| name == "content-length")
         .map_or(Ok(0), |(_, value)| value.parse())?;
     let mut body = vec![0; length];
-    std::io::Read::read_exact(stream, &mut body)?;
+    stream.read_exact(&mut body)?;
     Ok(Some(Seen {
         line,
         headers,

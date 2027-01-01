@@ -616,17 +616,26 @@ impl Service {
         for running in self.running() {
             let device = &running.device;
             // The calls that use the device report a database that fails.
-            let Some(day) = device.standing().ok().and_then(|standing| standing.day) else {
+            let Ok(standing) = device.standing() else {
+                continue;
+            };
+            let Some(day) = standing.day else {
                 continue;
             };
             if day.closes_soon(now) && warned.insert(device.id(), day.day_no) != Some(day.day_no) {
                 self.log(&format!(
                     "Day {} of device {} has been open since {}. Close it before {} hours have \
-                     passed, because it takes no receipts after that.",
+                     passed, because it takes no receipts after that.{}",
                     day.day_no,
                     device.id(),
                     day.opened_at,
-                    day.max_hours
+                    day.max_hours,
+                    if standing.waiting > 0 {
+                        " That needs a connection to ZIMRA, because some messages still have to \
+                         be sent."
+                    } else {
+                        ""
+                    }
                 ));
             }
         }

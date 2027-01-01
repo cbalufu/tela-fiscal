@@ -4,7 +4,7 @@ mod certificate;
 mod registration;
 mod tls;
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rustls::pki_types::CertificateDer;
@@ -27,6 +27,9 @@ use crate::fdms::{Fdms, FdmsAnswer, FdmsRequest};
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to wait for the time alone, because a sale waits for it too.
 const CLOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long to sell without asking for the time again, after FDMS didn't answer.
+/// An outage can last all day, and each sale would wait for it.
+const CLOCK_PAUSE: Duration = Duration::from_secs(60);
 /// Far more than FDMS sends.
 const LONGEST_ANSWER: u64 = 1024 * 1024;
 
@@ -158,6 +161,8 @@ impl From<Environment> for Server {
 /// old one.
 pub struct Connection {
     http: Http,
+    /// When FDMS last didn't say what time it is.
+    unanswered: Mutex<Option<Instant>>,
 }
 
 impl Connection {
@@ -182,6 +187,7 @@ impl Connection {
         let tls = tls::with_certificate(&server.roots, certificate, signer)?;
         Ok(Self {
             http: Http::new(server, &registration.model, tls),
+            unanswered: Mutex::new(None),
         })
     }
 
@@ -194,10 +200,16 @@ impl Connection {
 
     /// How many seconds this machine's clock is ahead of FDMS's now. FDMS is
     /// only asked if the last answer and the time since say that it is more than
-    /// `allowed`. `None` if it isn't, or if FDMS can't confirm it.
+    /// `allowed`. `None` if it isn't, or if FDMS can't confirm it. After that it
+    /// isn't asked again for a minute, unless it has answered something since.
     pub(crate) fn clock_ahead(&self, device: DeviceId, allowed: i64) -> Option<i64> {
         let too_far = |ahead: &i64| *ahead > allowed;
-        self.http.compared()?.ahead_now().filter(too_far)?;
+        let last = self.http.compared()?;
+        last.ahead_now().filter(too_far)?;
+        let unanswered = *self.unanswered();
+        if unanswered.is_some_and(|at| at > last.at && at.elapsed() < CLOCK_PAUSE) {
+            return None;
+        }
         // The clock may have been set right since. The computer may also have
         // slept, which some systems leave out of the time since.
         self.ask_time(device)?;
@@ -212,7 +224,14 @@ impl Connection {
             body: None,
         };
         let answer = self.http.send(&request.path(), None, CLOCK_TIMEOUT);
+        *self.unanswered() = answer.is_err().then(Instant::now);
         answer.is_ok().then_some(())
+    }
+
+    fn unanswered(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.unanswered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 

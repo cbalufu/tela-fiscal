@@ -452,3 +452,33 @@ fn asking_for_the_time_does_not_hold_up_a_sale() -> Result {
     assert!(started.elapsed().as_secs() < 20);
     Ok(())
 }
+
+#[test]
+fn a_clock_that_cannot_be_checked_holds_up_only_one_sale() -> Result {
+    let rig = Rig::new()?;
+    let connection = rig.connect(&rig.register()?, signer())?;
+    rig.engine
+        .add_device_from_fdms(device_id()?, &connection, None)?;
+    let device = rig.engine.device(device_id()?, signer())?;
+    device.refresh_config(&connection)?;
+    // The clock looks far ahead, as it also does when a phone has slept.
+    rig.fdms.set_date("Thu, 01 Jan 1970 00:00:00 GMT");
+    device.fdms_status(&connection)?;
+    rig.fdms.stay_silent(true);
+    let asked = || rig.fdms.seen().len();
+    let before = asked();
+    for _ in 0..3 {
+        device.check_clock(&connection);
+    }
+    assert_eq!(asked(), before + 1);
+    // Without an answer, the shop can sell.
+    device.open_day()?;
+
+    // Any answer after that makes the next sale check again.
+    rig.fdms.stay_silent(false);
+    device.fdms_status(&connection)?;
+    device.check_clock(&connection);
+    let refused = device.submit(&key_of("1")?, &sale("1")?);
+    assert!(matches!(refused, Err(EngineError::ClockAhead(_))));
+    Ok(())
+}

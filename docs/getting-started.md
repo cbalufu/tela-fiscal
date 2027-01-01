@@ -168,7 +168,16 @@ Only one Tela can use the folder at a time. Stop `tela serve` with Ctrl+C before
 
 To start Tela without anyone typing the passphrase, put it in a file outside `tela-data` that only Tela's user can read, and add `--passphrase-file <file>`.
 
-## 8. If something goes wrong
+## 8. If the internet goes down
+
+**Keep selling.** Tela signs and saves each receipt as usual, and you can print it and give it to the customer. It sends them by itself, in order, once the connection is back. You can also open a day without a connection, which can take about a minute.
+
+- **Show your user that receipts are waiting.** The status has how many, in `queue.waiting`, and why, in `queue.problem`.
+- **Closing the day needs a connection.** So the longest a shop can sell without one is the longest a day may stay open, which ZIMRA sets. `secondsLeft` in the status counts down to it. After that, ZIMRA's rules allow no receipts until the connection is back and the day is closed. If you only have a connection now and then, use it to close the day and open a new one.
+- **Don't close the day in ZIMRA's portal while receipts are waiting.** ZIMRA then refuses them.
+- **Don't delete `tela-data` or change the computer's clock.** The waiting receipts exist nowhere else.
+
+## 9. If something goes wrong
 
 - Every refusal from the service has a `code` and a `message` that says what to do. `openapi.json`, beside the program, describes every call and answer.
 - `./tela status --device 321` asks ZIMRA where the device stands, and checks your clock.
