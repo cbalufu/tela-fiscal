@@ -1,6 +1,6 @@
 //! A device key kept in an encrypted file.
 
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -57,7 +57,7 @@ impl SoftwareKey {
         file.sync_all()?;
         #[cfg(unix)]
         if let Some(folder) = path.parent().filter(|path| !path.as_os_str().is_empty()) {
-            File::open(folder)?.sync_all()?;
+            std::fs::File::open(folder)?.sync_all()?;
         }
         // Read back, so that a device is never tied to a key that was not saved.
         Self::open(path, passphrase)

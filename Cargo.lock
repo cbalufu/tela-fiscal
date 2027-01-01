@@ -1457,6 +1457,7 @@ dependencies = [
  "subtle",
  "tela-fiscal-engine",
  "tela-fiscal-service",
+ "tela-fiscal-windows-key",
  "zeroize",
 ]
 
@@ -1521,6 +1522,16 @@ dependencies = [
  "serde_json",
  "tela-fiscal-engine",
  "zeroize",
+]
+
+[[package]]
+name = "tela-fiscal-windows-key"
+version = "0.1.1"
+dependencies = [
+ "p256",
+ "tela-fiscal-core",
+ "thiserror",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

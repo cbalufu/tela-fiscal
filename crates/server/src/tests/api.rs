@@ -12,6 +12,7 @@ use tela_fiscal_engine::Engine;
 use super::*;
 use crate::api::{self, KeyFiles};
 use crate::files;
+use crate::keys::KeyStore;
 use tela_fiscal_service::{Call, Code, Service, Settings, addresses};
 
 const TIN: &str = "1234567890";
@@ -75,7 +76,8 @@ fn start(rig: &Rig, log: impl Fn(&str) + Send + Sync + 'static) -> Result<Arc<Se
         server: Server::stand_in(rig.fdms.address(), rig.fdms.root()).ok_or("no server")?,
         keys: Box::new(KeyFiles {
             folder: rig.folder.clone(),
-            passphrase: Zeroizing::new(PASSPHRASE.to_owned()),
+            passphrase: Some(Zeroizing::new(PASSPHRASE.to_owned())),
+            new_keys: KeyStore::File,
         }),
         log: Arc::new(log),
     };

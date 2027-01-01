@@ -61,6 +61,8 @@ cargo run -p tela-fiscal -- test-day --device 123
 
 `test-day` opens a day, issues two invoices and a credit note, and closes the day. The command asks for the activation key without showing it. Never put the key in the command itself.
 
+On Windows, `register --key-store tpm` keeps the device's key in the computer's security chip (TPM) instead of a file with a passphrase. It hasn't been used with ZIMRA's system yet.
+
 Android apps can have Tela inside them, with a Kotlin library that keeps the key in the phone's own key store. [Its README](crates/ffi/android/README.md) shows how to use it. A phone has done a whole day with it on ZIMRA's test system. A small [check app](crates/ffi/android/check/README.md) compares a phone's signed receipt with a computer's.
 
 [DESIGN.md](DESIGN.md) has the full plan and the open questions. [What Tela has seen FDMS do](docs/fdms-behaviour.md) lists what is proven on ZIMRA's test system, and what isn't yet. [`vectors/`](vectors/README.md) has test data that any language can use, including which of ZIMRA's published samples are wrong and why.

@@ -2,6 +2,7 @@
 
 mod api;
 mod daily;
+mod keys;
 
 use std::collections::VecDeque;
 use std::error::Error;

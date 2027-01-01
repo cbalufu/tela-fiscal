@@ -62,6 +62,22 @@ Tela asks for the activation key. It doesn't show as you type. **Never put the k
 
 Last, you choose a passphrase that protects the signing key. Keep it safe: without it, the device has to be registered again. To do that, choose Reset Device Activation in ZIMRA's portal, move `device-<number>.key` out of `tela-data`, and run `register` again. Keep the rest of `tela-data`, because it has the receipts.
 
+### On Windows: keep the key in the security chip
+
+This is newer than `v0.1.1`, and hasn't been tried with ZIMRA yet.
+
+Most computers with Windows 11 have a security chip, called a TPM. It can hold the signing key, so that nobody can copy it and you need no passphrase. Add this when you register:
+
+```
+./tela register --device 321 --serial SN-1 --model-name Server --model-version v1 --key-store tpm
+```
+
+- **Always run Tela as the same Windows user.** Others can't use the key.
+- **The key can't be moved or backed up.** If the chip is cleared, Windows is installed again or the computer breaks, register again as described above. Send every receipt and close the day first if you still can.
+- To register devices through the service instead, start it with `./tela serve --key-store tpm`.
+
+`./tela status` says where the key is, under `Signing key`.
+
 ## 4. Run a whole test day
 
 ```
@@ -78,7 +94,7 @@ Start the service, and leave it running:
 ./tela serve
 ```
 
-It asks for the passphrase, then listens on `http://127.0.0.1:8437`. Only programs on the same computer can reach it. Each call needs the token that Tela saved in `tela-data/api-token`. Treat the token like a password.
+It asks for the passphrase if a key needs one, then listens on `http://127.0.0.1:8437`. Only programs on the same computer can reach it. Each call needs the token that Tela saved in `tela-data/api-token`. Treat the token like a password.
 
 Open a second terminal in the same folder for the calls below. Use your own device number in place of 321.
 

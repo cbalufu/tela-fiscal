@@ -5,15 +5,16 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tela_fiscal_engine::core::{Currency, DeviceId, ReceiptGlobalNo, Signer};
+use tela_fiscal_engine::core::{Currency, DeviceId, KeyProtection, ReceiptGlobalNo, Signer};
 use tela_fiscal_engine::{
     ActivationKey, Clock, Connection, Device, DeviceCertificate, DeviceModel, Engine, EngineError,
     Environment, FdmsDay, IdempotencyKey, OpenError, Registrar, Registration, Server, SoftwareKey,
     SystemClock,
 };
 
-use crate::api::{self, KeyFiles, key_file};
+use crate::api::{self, KeyFiles};
 use crate::files::{self, make_private};
+use crate::keys::{self, KeyStore, key_file};
 use crate::terminal::Person;
 use crate::test_day::{self, close, send_all};
 use tela_fiscal_service::setup::{self, Ready};
@@ -29,6 +30,8 @@ Tela, for ZIMRA's TEST system only. Not affiliated with or endorsed by ZIMRA.
       Registers a device. Asks for the activation key without showing it. If
       other software used the device before, add --last-receipt <number> with
       the last global number it issued: ZIMRA can report too low a number.
+      On Windows, add --key-store tpm to keep the signing key in the computer's
+      security chip (TPM) instead of a file with a passphrase.
   tela status --device <number>
       Asks ZIMRA where the device stands.
   tela test-day --device <number>
@@ -41,7 +44,9 @@ Tela, for ZIMRA's TEST system only. Not affiliated with or endorsed by ZIMRA.
       Runs the local HTTP API for every device in the folder, and sends their
       receipts. Programs on this machine can use it with the token that Tela
       saves in the api-token file. Add --port <number> for a port other than
-      8437, and --passphrase-file <file> to start without anyone typing.
+      8437, and --passphrase-file <file> to start without anyone typing. Keys
+      in the TPM need no passphrase. Add --key-store tpm to put the keys of new
+      devices there.
 
   tela open-day --device <number>
   tela submit --device <number> --file <receipt.json>
@@ -83,6 +88,7 @@ pub(crate) fn run(
                     "model-name",
                     "model-version",
                     "last-receipt",
+                    "key-store",
                     "folder",
                 ],
             )?,
@@ -105,7 +111,7 @@ pub(crate) fn run(
             server,
         ),
         "serve" => serve(
-            &Options::read(options, &["port", "passphrase-file", "folder"])?,
+            &Options::read(options, &["port", "passphrase-file", "key-store", "folder"])?,
             person,
             server,
         ),
@@ -189,6 +195,10 @@ impl<'a> Options<'a> {
         Ok(DeviceId::new(number)?)
     }
 
+    fn key_store(&self) -> Result<Option<KeyStore>> {
+        self.get("key-store").map(KeyStore::parse).transpose()
+    }
+
     fn folder(&self) -> PathBuf {
         self.get("folder").unwrap_or("tela-data").into()
     }
@@ -224,15 +234,32 @@ fn register(
         ),
         None => None,
     };
+    let key_store = options.key_store()?;
     let device = registration.device;
     let folder = options.folder();
     make_private(&folder)?;
     let engine = open_engine(&folder)?;
     let key_file = key_file(&folder, device);
+    let kept = KeyStore::of(&key_file)?;
+    if let (Some(wanted), Some(kept)) = (key_store, kept)
+        && wanted != kept
+    {
+        return Err(format!(
+            "this device already has a signing key {}, and a key can't be moved. To make a new \
+             one, send every receipt and close the day, choose Reset Device Activation in ZIMRA's \
+             portal, move {} out of Tela's folder, and register again",
+            match kept {
+                KeyStore::File => "in a file",
+                KeyStore::Tpm => "in this computer's security chip",
+            },
+            key_file.file_name().unwrap_or_default().display(),
+        )
+        .into());
+    }
     let place = server(registration.environment);
     let mut opened = None;
     if engine.certificate(device)?.is_some() {
-        let why = if key_file.exists() {
+        let why = if kept.is_some() {
             // Registered before, but something may have stopped it from finishing.
             let (saved, certificate) = setup::registered(&engine, device)?;
             let saved = setup::with_model(saved, &registration);
@@ -278,9 +305,19 @@ fn register(
 
     let signer = if let Some(signer) = opened {
         signer
-    } else if key_file.exists() {
+    } else if kept.is_some() {
         // From an attempt that failed. FDMS may have tied the device to it.
         open_key(&key_file, person)?
+    } else if key_store == Some(KeyStore::Tpm) {
+        let key = keys::create_in_tpm(&key_file, device).map_err(|error| {
+            format!("{error}. Nothing was registered, and the activation key was not used")
+        })?;
+        person.tell(
+            "Made the signing key in this computer's security chip. Only this Windows user can \
+             use it, and it can't be copied. Without it, for example after clearing the chip or \
+             installing Windows again, the device has to be registered again.",
+        );
+        key
     } else {
         person.tell("Choose a passphrase to protect the device's signing key. Keep it safe: without it, the device has to be registered again.");
         let passphrase = person.ask_secret("New passphrase, at least 12 characters")?;
@@ -445,15 +482,28 @@ fn serve(
             .ok_or("--port needs a number from 1 to 65535")?,
         None => 8437,
     };
+    let key_store = options.key_store()?;
     let folder = options.folder();
     make_private(&folder)?;
     // First, so that a second service stops before it asks for anything.
     let engine = open_engine(&folder)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .map_err(|error| format!("port {port} can't be used: {error}"))?;
-    let passphrase = match options.get("passphrase-file") {
-        Some(path) => files::passphrase(Path::new(path), &folder)?,
-        None => person.ask_secret("Passphrase of the devices' keys")?,
+    let kept = KeyStore::all_in(&folder)?;
+    let passphrase_file = options.get("passphrase-file");
+    let only_tpm = !kept.is_empty() && !kept.contains(&KeyStore::File);
+    // Without being told, go on with what the folder has.
+    let new_keys = key_store.unwrap_or(if only_tpm && passphrase_file.is_none() {
+        KeyStore::Tpm
+    } else {
+        KeyStore::File
+    });
+    let passphrase = match passphrase_file {
+        Some(path) => Some(files::passphrase(Path::new(path), &folder)?),
+        None if new_keys == KeyStore::File || kept.contains(&KeyStore::File) => {
+            Some(person.ask_secret("Passphrase of the devices' keys")?)
+        }
+        None => None,
     };
     let token = files::token(&folder)?;
     let settings = Settings {
@@ -461,6 +511,7 @@ fn serve(
         keys: Box::new(KeyFiles {
             folder: folder.clone(),
             passphrase,
+            new_keys,
         }),
         log: Arc::new(|text| eprintln!("tela: {text}")),
     };
@@ -598,6 +649,7 @@ fn show(
   Last receipt:   {}
   Tax rates:      {}
   Certificate:    valid until {}, renew from {}
+  Signing key:    {}
   Clock:          {}",
         device.id(),
         config.fiscal.seller_tin,
@@ -611,6 +663,10 @@ fn show(
         config.fiscal.taxes.len(),
         certificate.valid_till(),
         certificate.renew_from(),
+        match device.signer().protection() {
+            KeyProtection::Hardware => "in this computer's security chip",
+            KeyProtection::Software => "protected by software",
+        },
         clock(connection.clock_difference()),
     ));
     warn(device, person)
@@ -630,8 +686,7 @@ fn clock(difference: Option<i64>) -> String {
 }
 
 fn open_key(path: &Path, person: &mut dyn Person) -> Result<Arc<dyn Signer>> {
-    let passphrase = person.ask_secret("Passphrase of the device's key")?;
-    Ok(Arc::new(SoftwareKey::open(path, &passphrase)?))
+    keys::open(path, || person.ask_secret("Passphrase of the device's key"))
 }
 
 /// Adds what FDMS's short answers usually mean.
