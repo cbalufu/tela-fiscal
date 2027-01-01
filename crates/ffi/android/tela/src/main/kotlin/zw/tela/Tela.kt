@@ -36,12 +36,26 @@ public class Tela private constructor(private val tela: Long) : Closeable {
      * they agree.
      *
      * This ends any earlier registration of the device, on whatever machine it was.
+     *
+     * A device that is here already is refused with `device_exists`, unless ZIMRA no longer
+     * takes its certificate. Then this registers it again, and its records stay.
      */
     public fun register(device: NewDevice, taxpayerTin: String? = null): Status =
         status(call("POST", "/v1/devices", device.json(taxpayerTin)))
 
     /** Where the device stands. It works offline. */
     public fun status(deviceId: Int): Status = status(get(deviceId, "status"))
+
+    /**
+     * Gets a new certificate from ZIMRA, for the same key. Do it once
+     * [Status.Certificate.renewNow] is true, when no day is open: without a valid
+     * certificate, no receipts can be issued.
+     *
+     * Repeat it after any failure. If it is then refused with `fdms_refused` and
+     * [TelaException.fdmsStatus] is 401, ZIMRA doesn't take the certificate any more. The
+     * device has to be reset in ZIMRA's portal, and then registered again with [register].
+     */
+    public fun renewCertificate(deviceId: Int): Status = status(post(deviceId, "certificate/renew"))
 
     /** The seller's details and taxes. It works offline. */
     public fun config(deviceId: Int): Config = config(get(deviceId, "config"))

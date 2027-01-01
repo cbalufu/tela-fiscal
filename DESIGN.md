@@ -463,6 +463,7 @@ If the answer in step 3 is lost, trying again with the same signing key is safe.
 | POST | `/v1/devices` | Register a device |
 | GET | `/v1/devices/{id}/status` | Day, queue, clock, certificate and key protection |
 | GET | `/v1/devices/{id}/config` | Tax rates, and the seller's details to print |
+| POST | `/v1/devices/{id}/certificate/renew` | Renew the certificate |
 | POST | `/v1/devices/{id}/days` | Open a day |
 | POST | `/v1/devices/{id}/days/current/close` | Close the day |
 | POST | `/v1/devices/{id}/receipts` | Submit an invoice, credit note or debit note |
@@ -479,7 +480,7 @@ If the answer in step 3 is lost, trying again with the same signing key is safe.
 - **Registering** takes two calls. The first is refused with the taxpayer's name and TIN, and uses nothing up. The second repeats that TIN, which shows that someone looked.
 - **Status** comes from Tela's own records, so it works offline.
 - **Config** gives what §10.3 wants printed from getConfig, and every tax listed there. It is the open day's own copy, because receipts are checked against that one, or else the last one saved. It also works offline. Tela doesn't say which tax applies. A detail for printing that is missing or unreadable is left out, and never stops a receipt.
-- **Renewing the certificate** is not in the API. Status says when to run `tela renew`.
+- **Renewing the certificate** needs the day closed, and none can open in the meantime. Status says when it is time, in `renewNow`; the app makes the call. The device then carries on with the new certificate, without starting Tela again. Only FDMS's refusal of the certificate (401) lets a device that is here already be registered again, with the same key. That is the way out if the answer to a renewal was lost and FDMS no longer takes the old certificate (question 16). Receipts that were waiting are then sent. All of this has only been tested against the fake FDMS.
 - **If a save is uncertain** (section 8.1), the service answers `restart_needed` and stops with an error, so that a service manager starts it again.
 
 Example response:

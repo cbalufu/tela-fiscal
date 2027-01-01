@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use tela_fiscal_engine::core::{DeviceId, ReceiptGlobalNo, Signer};
 use tela_fiscal_engine::{
-    Connection, Device, DeviceCertificate, Engine, EngineError, Fdms, FdmsRequest, LastNumbers,
-    OpenedDay, Registration, Server,
+    Connection, DayState, Device, DeviceCertificate, Engine, EngineError, Fdms, FdmsDay,
+    FdmsRequest, LastNumbers, OpenedDay, Registration, Server,
 };
 
 /// A device that is ready to work, and its way to FDMS.
@@ -99,6 +99,30 @@ pub fn finish(
         connection,
     };
     Ok((ready, last))
+}
+
+/// Renews the certificate with the same key, and returns the way to FDMS with
+/// the new one. FDMS refuses the old one from then on, so use only this.
+pub fn renew(
+    engine: &Engine,
+    server: &Server,
+    device: &Device,
+    connection: &Connection,
+) -> Result<(DeviceCertificate, Connection), EngineError> {
+    let standing = device.standing()?;
+    // A day that was closed by hand stays open here if FDMS refused one of its
+    // receipts. That must not keep the device from ever renewing.
+    let open = standing.refused.is_none()
+        && standing
+            .day
+            .is_some_and(|day| day.state != DayState::Closed);
+    if open || device.fdms_status(connection)?.day != FdmsDay::Closed {
+        return Err(EngineError::DayAlreadyOpen);
+    }
+    let certificate = engine.renew_certificate(device, connection)?;
+    let (registration, _) = registered(engine, device.id())?;
+    let connection = Connection::to_server(server, &registration, &certificate, device.signer())?;
+    Ok((certificate, connection))
 }
 
 /// Opens a day with FDMS's latest config. During an outage the last one saved

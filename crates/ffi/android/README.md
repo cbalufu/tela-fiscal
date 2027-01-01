@@ -2,7 +2,7 @@
 
 A Kotlin library that puts Tela inside an app. It issues fiscal receipts on the phone, with or without a connection, and sends them to ZIMRA in the background. It does what `tela serve` does on a computer, without a network port or a token.
 
-**For ZIMRA's test system only.** One phone has done a whole day with it there, and nobody has used it in a real app yet. It can't renew a device's certificate yet. It isn't published anywhere: build it, and add `tela/build/outputs/aar/tela-release.aar` to your app.
+**For ZIMRA's test system only.** One phone has done a whole day with it there, and nobody has used it in a real app yet. Renewing a device's certificate has only been tested against a stand-in for ZIMRA. It isn't published anywhere: build it, and add `tela/build/outputs/aar/tela-release.aar` to your app.
 
 Not affiliated with or endorsed by ZIMRA.
 
@@ -51,6 +51,7 @@ val closed = tela.closeDay(deviceId)
 
 - **The app decides** prices, which tax applies, and when to open and close a day. Tela checks receipts and refuses a wrong one with the reason, in `TelaException.problems`.
 - **Android stops apps that aren't used**, and then nothing is sent. Open Tela from a scheduled job, such as WorkManager, to send what is waiting.
+- **A certificate lasts a limited time.** When `status.certificate.renewNow` is true and no day is open, call `renewCertificate`. Without a valid certificate, no receipts can be issued. If it is refused with `fdms_refused` and `fdmsStatus` 401, reset the device in ZIMRA's portal and register it again.
 - **After `restart_needed`**, close Tela, open it again, and repeat the call with the same idempotency key.
 - **Uninstalling the app or clearing its data deletes the device's key**, and any receipts that weren't sent. The device then has to be registered again. `status` says how many are waiting.
 - **Registering a device ends its registration anywhere else.**

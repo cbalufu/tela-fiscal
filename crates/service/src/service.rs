@@ -12,8 +12,9 @@ use tela_fiscal_engine::core::{
     DeviceId, FiscalDayNo, KeyAlgorithm, KeyProtection, LocalDateTime, ReceiptGlobalNo, Signer,
 };
 use tela_fiscal_engine::{
-    ActivationKey, Clock, Closing, DeviceModel, Engine, EngineError, Environment, IdempotencyKey,
-    Registrar, Registration, SavedReceipt, Sent, Server, SystemClock,
+    ActivationKey, Clock, Closing, Connection, Device, DeviceCertificate, DeviceModel, Engine,
+    EngineError, Environment, IdempotencyKey, Registrar, Registration, SavedReceipt, Sent, Server,
+    SystemClock,
 };
 use zeroize::Zeroizing;
 
@@ -99,9 +100,20 @@ struct Background {
 
 /// One device, with a thread that sends its queue.
 struct Running {
-    ready: Ready,
+    device: Device,
+    /// Renewing the certificate replaces it while the device works.
+    line: RwLock<Arc<Line>>,
+    /// Held while renewing and while opening a day, so that no day opens in
+    /// between.
+    renewing: Mutex<()>,
     sending: Mutex<Sending>,
     changed: Condvar,
+}
+
+/// The way to FDMS.
+struct Line {
+    certificate: DeviceCertificate,
+    connection: Connection,
 }
 
 #[derive(Default)]
@@ -123,9 +135,10 @@ enum Action {
     Submit,
     Receipt,
     SendAgain,
+    Renew,
 }
 
-const ROUTES: [(&str, &str, Action); 9] = [
+const ROUTES: [(&str, &str, Action); 10] = [
     ("GET", "/v1/health", Action::Health),
     ("POST", "/v1/devices", Action::Register),
     ("GET", "/v1/devices/{deviceId}/status", Action::Status),
@@ -146,6 +159,11 @@ const ROUTES: [(&str, &str, Action); 9] = [
         "POST",
         "/v1/devices/{deviceId}/receipts/{receiptGlobalNo}/send-again",
         Action::SendAgain,
+    ),
+    (
+        "POST",
+        "/v1/devices/{deviceId}/certificate/renew",
+        Action::Renew,
     ),
 ];
 
@@ -323,9 +341,19 @@ impl Service {
 
     /// Starts sending for a device, and lets the API use it.
     fn run(self: &Arc<Self>, ready: Ready) -> Result<()> {
-        let id = ready.device.id();
+        let Ready {
+            device,
+            certificate,
+            connection,
+        } = ready;
+        let id = device.id();
         let running = Arc::new(Running {
-            ready,
+            device,
+            line: RwLock::new(Arc::new(Line {
+                certificate,
+                connection,
+            })),
+            renewing: Mutex::default(),
             sending: Mutex::default(),
             changed: Condvar::new(),
         });
@@ -393,8 +421,8 @@ impl Service {
             Action::Health | Action::Register => Err(Code::NotFound.into()),
             Action::Status => device.status().map(ok),
             Action::Config => {
-                let config = device.ready.device.config_in_use()?;
-                to_json(&Config::new(device.ready.device.id(), config)).map(ok)
+                let config = device.device.config_in_use()?;
+                to_json(&Config::new(device.device.id(), config)).map(ok)
             }
             Action::OpenDay => {
                 let day = device.open_day()?;
@@ -407,18 +435,19 @@ impl Service {
                     .ok_or(Code::IdempotencyKeyMissing)?
                     .parse()?;
                 let receipt = new_receipt(call.body)?;
-                device.ready.device.check_clock(&device.ready.connection);
-                let saved = device.ready.device.submit(&key, &receipt)?;
+                device.device.check_clock(&device.line().connection);
+                let saved = device.device.submit(&key, &receipt)?;
                 device.wake();
                 issued(&saved).map(ok)
             }
             Action::Receipt => device.receipt(receipt_no()?).map(ok),
             Action::SendAgain => {
                 let no = receipt_no()?;
-                device.ready.device.try_again(no)?;
+                device.device.try_again(no)?;
                 device.wake();
                 device.receipt(no).map(ok)
             }
+            Action::Renew => self.renew(&device).map(ok),
         }
     }
 
@@ -454,25 +483,33 @@ impl Service {
             .registering
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if self.device(id).is_ok() {
-            return Err(Code::DeviceExists.into());
+        let running = self.device(id).ok();
+        if let Some(running) = &running {
+            // Only FDMS can say that it's needed again. Without an answer, or
+            // with numbers that come too late, nothing changes.
+            let accepted = setup::still_accepted(&running.line().connection, id);
+            if !matches!(accepted, Ok(false))
+                || last_used > running.device.standing()?.last_global_no
+            {
+                return Err(Code::DeviceExists.into());
+            }
         }
         let (server, keys) = (&self.settings.server, &self.settings.keys);
         // From before, if an attempt failed. FDMS may have tied the device to it.
-        let kept = keys.open(id)?;
+        let kept = match &running {
+            Some(running) => Some(running.device.signer()),
+            None => keys.open(id)?,
+        };
         // Without its key, a device can only be registered again with a new one.
-        if let Some(signer) = &kept
+        if running.is_none()
+            && let Some(signer) = &kept
             && self.engine.certificate(id)?.is_some()
         {
             // Registered before, but something stopped it from finishing.
             let (saved, certificate) = setup::registered(&self.engine, id)?;
             let saved = setup::with_model(saved, &registration);
-            let connection = tela_fiscal_engine::Connection::to_server(
-                server,
-                &saved,
-                &certificate,
-                Arc::clone(signer),
-            )?;
+            let connection =
+                Connection::to_server(server, &saved, &certificate, Arc::clone(signer))?;
             if setup::still_accepted(&connection, id)? {
                 let status = self.finish(&saved, certificate, Arc::clone(signer), last_used)?;
                 self.engine.save_registration(&saved)?;
@@ -495,13 +532,67 @@ impl Service {
         let certificate = self
             .engine
             .register(&registrar, &activation, signer.as_ref())?;
+        if let Some(running) = running {
+            let connection = Connection::to_server(server, &registration, &certificate, signer)?;
+            running.switch(certificate, connection);
+            running.device.refresh_config(&running.line().connection)?;
+            self.log(&format!("Device {id} is registered again."));
+            return running.status();
+        }
         self.finish(&registration, certificate, signer, last_used)
+    }
+
+    /// Renews the certificate, and carries on with the new one. It can be
+    /// repeated after any failure.
+    fn renew(&self, running: &Running) -> Result<Value> {
+        // Registering again would replace the certificate too.
+        let _alone = self
+            .registering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _no_new_day = running.no_new_day();
+        let (device, line) = (&running.device, running.line());
+        let renewed = setup::renew(
+            &self.engine,
+            &self.settings.server,
+            device,
+            &line.connection,
+        );
+        let (certificate, connection) = renewed.map_err(|error| {
+            let message = match &error {
+                EngineError::DayAlreadyOpen => {
+                    "a fiscal day is open; close it before renewing the certificate"
+                }
+                EngineError::FdmsRefused { status: 401, .. } => {
+                    "FDMS doesn't take this device's certificate any more. It only takes the \
+                     latest one, which another machine may have, or which got lost on its way \
+                     here. Choose Reset Device Activation for the device in ZIMRA's portal, then \
+                     register it again here"
+                }
+                _ => return error.into(),
+            };
+            let mut error = ApiError::from(error);
+            message.clone_into(&mut error.message);
+            error
+        })?;
+        let till = certificate.valid_till();
+        running.switch(certificate, connection);
+        self.log(&format!(
+            "The certificate of device {} is renewed, until {till}.",
+            device.id()
+        ));
+        // The first call with it. If it gets no answer, the next one will do:
+        // opening a day asks for the config again.
+        match device.refresh_config(&running.line().connection) {
+            Ok(_) | Err(EngineError::NoAnswer(_)) => running.status(),
+            Err(error) => Err(error.into()),
+        }
     }
 
     fn finish(
         self: &Arc<Self>,
         registration: &Registration,
-        certificate: tela_fiscal_engine::DeviceCertificate,
+        certificate: DeviceCertificate,
         signer: Arc<dyn Signer>,
         last_used: Option<ReceiptGlobalNo>,
     ) -> Result<Value> {
@@ -523,7 +614,7 @@ impl Service {
     /// Tells the operator, once for each day, that it has to be closed soon.
     pub fn warn(&self, now: LocalDateTime, warned: &mut BTreeMap<DeviceId, FiscalDayNo>) {
         for running in self.running() {
-            let device = &running.ready.device;
+            let device = &running.device;
             // The calls that use the device report a database that fails.
             let Some(day) = device.standing().ok().and_then(|standing| standing.day) else {
                 continue;
@@ -565,10 +656,10 @@ impl Service {
 
     /// Sends a device's queue, until the service closes.
     fn send(&self, running: &Running) {
-        let id = running.ready.device.id();
+        let id = running.device.id();
         let mut pause = FIRST_PAUSE;
         while !self.background().closing {
-            let problem = match running.ready.device.send_next(&running.ready.connection) {
+            let problem = match running.device.send_next(&running.line().connection) {
                 Ok(Sent::Nothing) => None,
                 Ok(sent) => {
                     if let Sent::Receipt(receipt) = sent {
@@ -620,6 +711,24 @@ impl Running {
         self.sending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The way to FDMS as it is now. Don't keep it for a later call.
+    fn line(&self) -> Arc<Line> {
+        Arc::clone(&self.line.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Carries on with another certificate, and tries again what waits.
+    fn switch(&self, certificate: DeviceCertificate, connection: Connection) {
+        *self.line.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(Line {
+            certificate,
+            connection,
+        });
+        self.wake();
+    }
+
+    fn no_new_day(&self) -> MutexGuard<'_, ()> {
+        self.renewing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Tells the sending thread that there may be something to send.
     fn wake(&self) {
         self.sending().wake = true;
@@ -653,13 +762,14 @@ impl Running {
     }
 
     fn open_day(&self) -> Result<Value> {
-        let day = setup::open_day(&self.ready.device, &self.ready.connection)?;
+        let _not_renewing = self.no_new_day();
+        let day = setup::open_day(&self.device, &self.line().connection)?;
         self.wake();
         Ok(json!({"fiscalDayNo": day.day_no.get(), "openedAt": day.opened_at.to_string()}))
     }
 
     fn close_day(&self) -> Result<Answer> {
-        let closing = self.ready.device.close_day(&self.ready.connection);
+        let closing = self.device.close_day(&self.line().connection);
         if matches!(closing, Err(EngineError::NotAllSent)) {
             self.wake();
         }
@@ -679,17 +789,17 @@ impl Running {
     }
 
     fn receipt(&self, no: ReceiptGlobalNo) -> Result<Value> {
-        let saved = self.ready.device.receipt(no)?;
+        let saved = self.device.receipt(no)?;
         issued(&saved.ok_or(Code::ReceiptNotFound)?)
     }
 
     /// Where the device stands. It doesn't ask FDMS, so it works offline.
     fn status(&self) -> Result<Value> {
-        let Ready {
-            device,
+        let (device, line) = (&self.device, self.line());
+        let Line {
             certificate,
             connection,
-        } = &self.ready;
+        } = line.as_ref();
         let standing = device.standing()?;
         let now = SystemClock.now().ok_or(EngineError::NoClock)?;
         let signer = device.signer();

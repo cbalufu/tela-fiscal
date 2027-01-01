@@ -86,7 +86,7 @@ Day 6 issued the same receipts as day 5, from a Pixel 6a with Android 17, throug
 | U5 | Are debit notes, discount lines, tax codes, buyers and other ways of paying accepted as Tela sends them? | | One of each, on separate days |
 | U6 | Does a day sign the date it opened, and not the date it closed? | | Open before midnight and close after |
 | U7 | Which counter closes a day without receipts? | 14 | Open a day and close it |
-| U8 | Does the old certificate work until the new one is used? Does renewal work at all? | 16 | `tela renew`, then a normal day. The old certificate needs a separate check |
+| U8 | Does the old certificate work until the new one is used? Does renewal work at all? | 16 | `tela renew`, or the same from the API or a phone, then a normal day. The old certificate needs a separate check |
 | U9 | Does FDMS take receipts from a longer outage, and several at once? One that waited for seconds is R16 | | Disconnect after the day has opened, issue some, and connect again hours later |
 | U10 | Does all this hold on Windows? The local API was tried on day 5 | | A normal day there |
 | U18 | Is a price × quantity of exactly half a cent rounded away from zero? | 9 | A sale of 0.5 kg at 0.25. Tela makes it 0.13. Rounding to the even cent makes it 0.12 |

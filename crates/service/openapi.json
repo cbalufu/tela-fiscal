@@ -52,7 +52,7 @@
       "post": {
         "operationId": "registerDevice",
         "summary": "Register a device",
-        "description": "Takes two calls: see `taxpayerTin`. After any failure, repeat it to carry on from where it stopped.",
+        "description": "Takes two calls: see `taxpayerTin`. After any failure, repeat it to carry on from where it stopped. A device that is here already is refused with `device_exists`, unless FDMS no longer takes its certificate: this then registers it again with the same key, and its records stay.",
         "requestBody": {
           "required": true,
           "content": {
@@ -247,6 +247,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ClosingDay"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused. The `code` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/{deviceId}/certificate/renew": {
+      "post": {
+        "operationId": "renewCertificate",
+        "summary": "Renew the certificate",
+        "description": "For when `renewNow` is true and no day is open. The key stays the same, and the device carries on with the new certificate. After any failure, repeat the call. If it then fails with `fdms_refused` and `fdmsStatus` 401, FDMS doesn't take the certificate any more: choose Reset Device Activation in ZIMRA's portal, then register the device again.",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "description": "The number ZIMRA gave the device.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It is renewed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
                 }
               }
             }
@@ -671,7 +713,7 @@
               },
               "renewNow": {
                 "type": "boolean",
-                "description": "Whether it is time to run `tela renew`, with no day open."
+                "description": "Whether it is time to renew it, with no day open."
               }
             }
           },

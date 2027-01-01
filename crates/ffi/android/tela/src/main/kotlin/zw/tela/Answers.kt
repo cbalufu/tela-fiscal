@@ -61,7 +61,7 @@ public data class Status(
     public data class Certificate(
         val validTill: String,
         val renewFrom: String,
-        /** Whether it is time to renew it. This library can't do that yet. */
+        /** Whether it is time for [Tela.renewCertificate], with no day open. */
         val renewNow: Boolean,
     )
 }
