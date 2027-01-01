@@ -14,6 +14,16 @@ Registering needs a one-time activation key for a device on ZIMRA's test system.
 
 If it stops because ZIMRA didn't answer, run it again later. It carries on with the same day and repeats nothing. If it says **STOP**, leave it as it is: ZIMRA found something wrong, and that has to be looked at first.
 
+## Try a long outage
+
+This shows whether ZIMRA takes receipts that are hours late.
+
+1. With the phone online, tap **Start a long outage**. It opens a day, makes one sale, and asks for airplane mode.
+2. It signs ten receipts without a connection. When it says so, turn the connection back on and use the phone as usual. The app sends nothing until you come back, so for ZIMRA the outage goes on.
+3. Come back after the time it shows, which is three hours later, and on the same day. Tap **Finish the long outage** with the phone online. It sends everything, sells once more and closes the day.
+
+It ends with **PASSED**. If it stops because ZIMRA didn't answer, tap the same button again. Don't close the day in ZIMRA's portal meanwhile, because ZIMRA then refuses the receipts that wait.
+
 ## Renew the certificate
 
 **Renew the certificate, then run a day** gets a new certificate from ZIMRA, and then runs a day with it, all online. It does this only after you tap **Renew** in the box that follows, and only when no day is open.

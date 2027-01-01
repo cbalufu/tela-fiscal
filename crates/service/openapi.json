@@ -628,7 +628,7 @@
               },
               "closeSoon": {
                 "type": "boolean",
-                "description": "Whether to tell the user now to close the day, which ZIMRA requires. ZIMRA sets how many hours before the end that is. Tela never closes a day by itself."
+                "description": "Whether to tell the user now to close the day, which ZIMRA requires. ZIMRA sets how many hours before the end that is. Tela never closes a day by itself. Closing needs a connection, so during an outage, tell the user that sales stop in `secondsLeft` unless it comes back."
               },
               "faultyReceiptGlobalNos": {
                 "type": "array",

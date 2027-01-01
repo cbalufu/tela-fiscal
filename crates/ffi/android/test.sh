@@ -68,25 +68,32 @@ day() {
   "$adb" reverse "tcp:$port" "tcp:$port" >/dev/null
   part evening
 
-  # The test day asks for the connection to be cut, and to be put back.
-  echo "Day: test-day"
-  report="$("$adb" shell am instrument -r -w -e part test-day -e address "$address" \
-    -e root "$root" "$app/.DayInstrumentation" </dev/null | sed -u 's/\r//' | while read -r line; do
-    case "$line" in
-      *connection=off) "$adb" reverse --remove "tcp:$port" ;;
-      *connection=on) "$adb" reverse "tcp:$port" "tcp:$port" >/dev/null ;;
-    esac
-    echo "$line"
-  done)"
-  echo "$report"
-  expect "$report" PASSED
+  # These ask for the connection to be cut, and the first also to be put back.
+  asking() {
+    echo "Day: $1"
+    report="$("$adb" shell am instrument -r -w -e part "$1" -e address "$address" \
+      -e root "$root" "$app/.DayInstrumentation" </dev/null | sed -u 's/\r//' | while read -r line; do
+      case "$line" in
+        *connection=off) "$adb" reverse --remove "tcp:$port" ;;
+        *connection=on) "$adb" reverse "tcp:$port" "tcp:$port" >/dev/null ;;
+      esac
+      echo "$line"
+    done)"
+    echo "$report"
+    expect "$report" PASSED
+    "$adb" shell am force-stop "$app"
+  }
+  asking test-day
+  asking outage-start
+  "$adb" reverse "tcp:$port" "tcp:$port" >/dev/null
+  part outage-end
   "$adb" reverse --remove "tcp:$port"
 
   # What arrived, as the other side has it.
   exec {FDMS[1]}>&-
   read -r line <&"${FDMS[0]}"
   echo "$line"
-  expect "$line" "receipts 7 closes 2"
+  expect "$line" "receipts 19 closes 3"
 }
 
 for test in "${@:-check day}"; do

@@ -674,6 +674,22 @@ fn a_day_near_its_limit_gives_one_warning() -> Result {
     }
     let log = api.log.lock().map_err(|_| "the log broke")?.clone();
     assert_eq!(log.matches("Close it before 24 hours").count(), 1, "{log}");
+    assert!(!log.contains("needs a connection"), "{log}");
+    Ok(())
+}
+
+#[test]
+fn a_day_near_its_limit_in_an_outage_is_said_to_need_a_connection() -> Result {
+    let (rig, api) = ready()?;
+    for _ in 0..3 {
+        rig.fake.fail_after(0, Fault::Lost);
+    }
+    api.post("/v1/devices/321/days", &Value::Null)?;
+    api.wait_for(|status| !status["queue"]["problem"].is_null())?;
+    api.service
+        .warn("2999-01-01T00:00:00".parse()?, &mut Default::default());
+    let log = api.log.lock().map_err(|_| "the log broke")?.clone();
+    assert!(log.contains("needs a connection"), "{log}");
     Ok(())
 }
 

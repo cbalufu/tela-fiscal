@@ -5,6 +5,7 @@
 mod connecting;
 mod crash;
 mod opening;
+mod outage;
 mod receipts;
 mod sending;
 mod support;

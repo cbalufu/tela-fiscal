@@ -205,6 +205,10 @@ FDMS config says which mode a device is in, and only a ZIMRA officer can change 
 
 Version 1 supports online mode, including outages. Offline mode comes later.
 
+**An outage can last as long as the day may.** An online device must have a connection to close its day (§2.2), a new day can't open before that (§4.6), and no receipt may be issued after `taxPayerDayMaxHrs` (§9). So a shop that is still offline when its day reaches that limit has to stop selling until the connection is back. Then the queue is sent, the day closes and the next one opens, with nothing lost. A shop that loses its connection before closing in the evening can reach the limit the next morning. The maintainer decided on 1 January 2027 that Tela stops there, and doesn't close the day on its own. Whether ZIMRA allows anything else is question 20.
+
+While receipts are waiting, the day must not be closed by hand in ZIMRA's portal, because FDMS then refuses them (question 15).
+
 ### 7.3 Numbers
 
 - `receiptCounter` restarts at 1 each fiscal day.
@@ -309,7 +313,7 @@ A day that was closed by hand in ZIMRA's portal is marked closed here too, as lo
 
 If the clock has not passed the last receipt's date, date the new one a second after it. Block signing if that would put it more than 60 seconds ahead of the clock. `core` does this in `receipt_date`. `Connection::clock_difference` compares it with FDMS's `Date` header at each answer. The app has to warn on large differences.
 
-**More than five minutes ahead of FDMS, Tela opens no day and issues no receipt.** A wrong date can't be taken back once it is signed, and once the clock is set right, nothing can be signed until real time has caught up. Before refusing, Tela asks FDMS for the time again. Without an answer it doesn't refuse, because a shop has to be able to sell offline. The limit is Tela's choice and can be changed: what FDMS allows is question 19.
+**More than five minutes ahead of FDMS, Tela opens no day and issues no receipt.** A wrong date can't be taken back once it is signed, and once the clock is set right, nothing can be signed until real time has caught up. Before refusing, Tela asks FDMS for the time again. Without an answer it doesn't refuse, because a shop has to be able to sell offline. It then sells for a minute before it asks again, so that an outage doesn't slow every sale down. The limit is Tela's choice and can be changed: what FDMS allows is question 19.
 
 ### 8.5 Storage
 
@@ -601,6 +605,7 @@ ZIMRA still has to approve sample documents before a taxpayer goes live. Using T
 | 17 | Which TLS versions and ciphers does FDMS offer? Tela needs TLS 1.2 with ECDHE and AES-GCM or ChaCha20, or TLS 1.3, and FDMS must ask for the certificate during the handshake | Test environment |
 | 18 | Is the test environment's own certificate from an authority on Mozilla's list? | Test environment |
 | 19 | How far ahead of FDMS's clock can a receipt be dated? Tela stops at five minutes | Test environment |
+| 20 | What should a shop with an online device do when an outage outlasts the longest day? The spec lets it neither close the day nor issue receipts | ZIMRA |
 
 ### Evidence so far
 

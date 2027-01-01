@@ -50,6 +50,7 @@ val closed = tela.closeDay(deviceId)
 [`openapi.json`](../../service/openapi.json) says more about every field and refusal. The names are the same.
 
 - **The app decides** prices, which tax applies, and when to open and close a day. Tela checks receipts and refuses a wrong one with the reason, in `TelaException.problems`.
+- **Closing a day needs a connection.** Without one, the app can sell until the day reaches ZIMRA's limit, and then not until the day is closed. Show `status.waiting` and the time left, and never let anyone close the day in ZIMRA's portal while receipts are waiting. ZIMRA then refuses them.
 - **Android stops apps that aren't used**, and then nothing is sent. Open Tela from a scheduled job, such as WorkManager, to send what is waiting.
 - **A certificate lasts a limited time.** When `status.certificate.renewNow` is true and no day is open, call `renewCertificate`. Without a valid certificate, no receipts can be issued. If it is refused with `fdms_refused` and `fdmsStatus` 401, reset the device in ZIMRA's portal and register it again.
 - **After `restart_needed`**, close Tela, open it again, and repeat the call with the same idempotency key.

@@ -42,6 +42,8 @@ class DayInstrumentation : Instrumentation() {
                 "offline" -> offline()
                 "evening" -> evening()
                 "test-day" -> testDay()
+                "outage-start" -> outage { startOutage() }
+                "outage-end" -> outage { endOutage() }
                 else -> error("no part named $part")
             }
             "PASSED"
@@ -140,6 +142,19 @@ class DayInstrumentation : Instrumentation() {
         expect("the receipt waits on the phone" in lines.joinToString()) { "$lines" }
         expect(tela.receipt(DEVICE, 5).state == Receipt.State.ACCEPTED) { "$lines" }
         expect(lines.last() == "ZIMRA closed day 2. The last receipt is 7.") { "$lines" }
+    }
+
+    /** Either half of the long outage. In between, `test.sh` stops the app. */
+    private fun outage(half: TestDay.() -> Unit) = open().use { tela ->
+        val lines = mutableListOf<String>()
+        val issued = targetContext.getSharedPreferences("issued-stand-in", 0)
+        val before = tela.status(DEVICE).day?.state
+        TestDay(tela, DEVICE, issued, Script(), lines::add).half()
+        if (before == Status.Day.State.CLOSED) {
+            expect(tela.status(DEVICE).waiting == 10) { "$lines" }
+        } else {
+            expect(lines.last() == "ZIMRA closed day 3. The last receipt is 19.") { "$lines" }
+        }
     }
 
     private inner class Script : Connection {
