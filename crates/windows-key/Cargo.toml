@@ -1,0 +1,29 @@
+[package]
+name = "tela-fiscal-windows-key"
+version.workspace = true
+description = "Signs for Tela with a key that Windows keeps in the computer's security chip (TPM)."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# The workspace's lints, except that calling Windows is `unsafe` in Rust.
+# `lib.rs` allows it in `cng.rs` only.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+float_arithmetic = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+arithmetic_side_effects = "deny"
+
+[target.'cfg(windows)'.dependencies]
+p256 = { version = "0.14.0", default-features = false, features = ["pkcs8", "alloc"] }
+tela-fiscal-core = { path = "../core" }
+thiserror = "2.0.27"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

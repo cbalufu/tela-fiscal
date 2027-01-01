@@ -4,7 +4,7 @@
 
 *Tela* means "to pay tax" in Tonga.
 
-- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, sends them in order and closes days. The real connection, with registration, certificates and mutual TLS, is built, and so are the local HTTP API and the command line. On 30 December 2026 the command line registered a device on ZIMRA's test system and ran three whole days there (milestone 3). On 31 December a whole day ran there through the API, and on 1 January 2027 from an Android phone, which also renewed its certificate. Recovery has only been tested against a fake FDMS.
+- **Status:** `core` is built (milestone 1), including the checks before a receipt takes a number. The engine numbers, signs and saves receipts in SQLite, sends them in order and closes days. The real connection, with registration, certificates and mutual TLS, is built, and so are the local HTTP API and the command line. On 30 December 2026 the command line registered a device on ZIMRA's test system and ran three whole days there (milestone 3). On 31 December a whole day ran there through the API, and on 1 January 2027 from an Android phone, which also renewed its certificate. Recovery has only been tested against a fake FDMS. Signing keys in a Windows TPM are built, but no real TPM has signed for FDMS yet.
 - **Spec used:** ZIMRA Fiscal Device Gateway API v7.2 ([public download](https://www.zimra.co.zw/downloads/category/9-domestic-taxes?download=3807:fiscalisation-apidocumentation)). "§" below means a section of that document.
 - **Items marked OPEN** must be settled against the spec, the Swagger page or the test environment before the code that depends on them is written. They are listed together in section 13.
 
@@ -58,13 +58,14 @@ tela-fiscal/
     engine/     tela-fiscal-engine   storage, queue, FDMS client, recovery
     service/    tela-fiscal-service  devices, the calls about them, sending in the background
     server/     tela-fiscal          HTTP and the token in front of it, and the command line
+    windows-key/ tela-fiscal-windows-key  signing with a key in a Windows TPM; empty elsewhere
     ffi/        tela-fiscal-ffi      the service inside an Android app, and its Kotlin library; Swift (later)
     fake-fdms/                       fake FDMS server for tests
   vectors/                           test data, readable from any language
   DESIGN.md  AGENTS.md  SECURITY.md  CONTRIBUTING.md  LICENSE
 ```
 
-Dependencies point one way: `server` and `ffi` use `service`, `service` uses `engine`, and `engine` uses `core`. `core` forbids `unsafe`.
+Dependencies point one way: `server` and `ffi` use `service`, `service` uses `engine`, and `engine` uses `core`. `server` also uses `windows-key`, which uses `core`. Only `ffi` and `windows-key` have `unsafe` code, in one file each.
 
 The command is `tela`. The same program is also installed as `tela-fiscal`; use that name in scripts and service files, in case another tool owns `tela`.
 
@@ -438,6 +439,17 @@ pub trait Signer: Send + Sync {
 - It doesn't ask for a fingerprint or an unlocked screen, because receipts are also sent in the background.
 - **Uninstalling the app or clearing its data deletes it**, and it can't be moved to another phone. That is a lost key, as below. Tela's database must not be in Android's own backups either: a restored copy would have old records and no key. The Kotlin library keeps it in the folder that Android leaves out.
 
+**The Windows key** is a P-256 key that Windows makes in the computer's TPM and never gives out. `crates/windows-key` makes and opens it through CNG.
+
+- `tela register --key-store tpm` asks for it, and so does `tela serve --key-store tpm` for devices registered through the API. Without the option, Tela makes a key file as before. If every key in the folder is in the TPM, `tela serve` goes on with that, unless it gets a passphrase file.
+- **No passphrase.** The chip protects the key, so a service can start without anyone typing. Anyone who can run programs as that Windows user can sign with it, but can't take the key away.
+- It belongs to the Windows user who registered the device. `tela serve` has to run as the same one. A key for the whole machine would need an administrator.
+- `device-<number>.key` is still in Tela's folder, but only says what the key is called. So a copy of the folder is worth nothing on another computer, and making a new key works the same as with a key file.
+- A new key is tried out before it is used, and its name is saved before the device is tied to it. Making one never replaces another, since each gets a name of its own.
+- A key can't be moved between a file and the TPM. Changing means registering again.
+- **Clearing the TPM or installing Windows again deletes it.** That is a lost key, as below.
+- Status reports `hardware` only if Windows says that its store is in hardware. A virtual machine's TPM says so too.
+
 ### Registering
 
 1. `verifyTaxpayerInformation` shows who the device belongs to. It doesn't use up the activation key, so a wrong number is found here.
@@ -540,6 +552,7 @@ tela serve
 | Real FDMS | Manual run against the test environment before each release |
 | Platforms | Same vectors on Windows, Linux and Android |
 | Android Keystore | The Android check in an emulator, on every pull request. Emulators have no secure hardware, so a real phone before each release |
+| Windows TPM | The same calls with Windows' software store, on every pull request. The TPM itself only where the machine has one, so a real computer before each release |
 
 ### Proofs
 
@@ -575,7 +588,7 @@ Property that must always hold: **after any crash, timeout or retry, there are n
    2. Move what `tela serve` does with a device, apart from HTTP, to `service`, where `ffi` can use it too. An app then makes the same calls as over HTTP, described by the same `openapi.json`, without a network or a token. Where the keys are kept is for the caller to say.
    3. The Kotlin library: register, open, submit, close and status, with sending in the background. It is in `crates/ffi/android/tela`. On every pull request, an emulator runs a day against the fake FDMS: a sale, then a sale and a refund with the connection cut, the app stopped, and the close once the connection is back. Renewing the certificate was added later. **It worked with ZIMRA's test system on 1 January 2027**, from the phone of part 4, which then ran a whole day with the new certificate.
    4. A test day on ZIMRA's test system from a phone. **Passed on 1 January 2027** on a Pixel 6a with Android 17: three sales, one of them in airplane mode, a refund and the close. The app for it is in `crates/ffi/android/day`.
-7. **Offline mode**, Windows TPM, iOS.
+7. **Offline mode**, Windows TPM, iOS. The TPM is built. What it still needs is a test day on ZIMRA's test system from a real Windows computer with one.
 8. **`v1.0`** after real use by outside testers.
 
 Postgres, SQL Server and MySQL come after `v0.1`, in that order, and don't hold up the other milestones.

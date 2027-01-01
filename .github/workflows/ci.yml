@@ -27,6 +27,23 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
+      # The lint job runs on Linux, which leaves out what is only for Windows.
+      - name: Lint what is only for Windows
+        if: runner.os == 'Windows'
+        run: |
+          rustup component add clippy --toolchain stable
+          cargo +stable clippy -p tela-fiscal -p tela-fiscal-windows-key --all-targets --locked -- -D warnings
+      # The tests above use Windows' software store. This one needs the chip itself.
+      - name: Sign with the TPM, if this machine has one
+        if: runner.os == 'Windows'
+        run: |
+          $tpm = Get-Tpm
+          $tpm | Format-List
+          if ($tpm.TpmPresent -and $tpm.TpmReady) {
+            cargo +stable test -p tela-fiscal-windows-key --locked -- --ignored
+          } else {
+            echo "::notice::This machine has no TPM, so signing with one was not tested."
+          }
 
   lint:
     runs-on: ubuntu-latest

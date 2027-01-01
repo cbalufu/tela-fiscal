@@ -26,5 +26,8 @@ tela-fiscal-engine = { path = "../engine" }
 tela-fiscal-service = { path = "../service" }
 zeroize = "1.9.2"
 
+[target.'cfg(windows)'.dependencies]
+tela-fiscal-windows-key = { path = "../windows-key" }
+
 [dev-dependencies]
 fake-fdms = { path = "../fake-fdms" }

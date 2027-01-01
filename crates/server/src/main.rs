@@ -7,6 +7,7 @@ mod api;
 mod commands;
 mod files;
 mod http;
+mod keys;
 mod support;
 mod terminal;
 mod test_day;
