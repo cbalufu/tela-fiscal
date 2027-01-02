@@ -8,7 +8,7 @@ It asks for no permissions, not even the internet, so it can't contact ZIMRA. It
 
 ## Run it
 
-1. Open the latest [CI run](https://github.com/cbalufu/tela-fiscal/actions/workflows/ci.yml) on the phone, signed in to GitHub, and download `check-debug.apk` from its artifacts.
+1. Open the latest [CI run](https://github.com/hue-80/tela-fiscal/actions/workflows/ci.yml) on the phone, signed in to GitHub, and download `check-debug.apk` from its artifacts.
 2. Open the file, and let Android install it from the browser.
 3. Turn on airplane mode, open **Tela check** and tap **Sign a receipt**.
 

@@ -6,7 +6,7 @@ Open-source fiscalisation middleware for Zimbabwe's FDMS. Applications send an i
 
 > **Not ready for use, and for ZIMRA's test system only.** On 30 December 2026, Tela ran its first three whole days there: it registered a device, and FDMS accepted its invoices and credit notes, with tax at 15.5% and in two currencies, and closed each day. On 31 December, it ran a whole day through the local API. The rest has only been tested against a fake FDMS. Tela is not affiliated with or endorsed by ZIMRA, and using it is not ZIMRA approval.
 
-**[Getting started](docs/getting-started.md)** goes from the download to a first test receipt. From `v0.1` on, downloads for Windows and Linux are on the [releases page](https://github.com/cbalufu/tela-fiscal/releases).
+**[Getting started](docs/getting-started.md)** goes from the download to a first test receipt. From `v0.1` on, downloads for Windows and Linux are on the [releases page](https://github.com/hue-80/tela-fiscal/releases).
 
 ## What works today
 

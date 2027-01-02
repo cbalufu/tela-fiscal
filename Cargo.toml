@@ -7,7 +7,7 @@ version = "0.1.1"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
-repository = "https://github.com/cbalufu/tela-fiscal"
+repository = "https://github.com/hue-80/tela-fiscal"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

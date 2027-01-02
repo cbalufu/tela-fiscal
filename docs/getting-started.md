@@ -19,12 +19,12 @@ Never use the details of a live device.
 
 ## 2. Download
 
-Get the file for your computer from the [releases page](https://github.com/cbalufu/tela-fiscal/releases):
+Get the file for your computer from the [releases page](https://github.com/hue-80/tela-fiscal/releases):
 
 - Windows: the one ending in `windows-x86_64.zip`
 - Linux: the one ending in `linux-x86_64.tar.gz`
 
-If there is no release yet, build Tela from its source. The [README](https://github.com/cbalufu/tela-fiscal#build-and-test) says what that needs.
+If there is no release yet, build Tela from its source. The [README](https://github.com/hue-80/tela-fiscal#build-and-test) says what that needs.
 
 **Check the file.** The same page has `SHA256SUMS`. Its line for your file must match what this prints:
 
@@ -197,11 +197,11 @@ To start Tela without anyone typing the passphrase, put it in a file outside `te
 
 - Every refusal from the service has a `code` and a `message` that says what to do. `openapi.json`, beside the program, describes every call and answer.
 - `./tela status --device 321` asks ZIMRA where the device stands, and checks your clock.
-- To get help, [open an issue](https://github.com/cbalufu/tela-fiscal/issues). This writes a file that you can attach, without names, amounts, taxpayer numbers or keys. Look through it first:
+- To get help, [open an issue](https://github.com/hue-80/tela-fiscal/issues). This writes a file that you can attach, without names, amounts, taxpayer numbers or keys. Look through it first:
 
   ```
   ./tela support-export --device 321 --output support.json
   ```
 
 - Never share the activation key, the passphrase, the token or the `tela-data` folder.
-- Report a security problem [privately](https://github.com/cbalufu/tela-fiscal/security/advisories/new), not in an issue.
+- Report a security problem [privately](https://github.com/hue-80/tela-fiscal/security/advisories/new), not in an issue.

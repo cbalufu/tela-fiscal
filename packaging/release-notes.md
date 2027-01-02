@@ -4,7 +4,7 @@ Seven fixes to Tela, open-source fiscalisation middleware for Zimbabwe's FDMS. Y
 
 **If you use `v0.1.0`, please update**, above all on a Linux computer that other people use too.
 
-**Start with the [getting-started guide](https://github.com/cbalufu/tela-fiscal/blob/main/docs/getting-started.md).** It is also in each download.
+**Start with the [getting-started guide](https://github.com/hue-80/tela-fiscal/blob/main/docs/getting-started.md).** It is also in each download.
 
 | Computer | File |
 |---|---|
@@ -63,7 +63,7 @@ That covers invoices, credit notes, prices with and without tax, signatures, and
 - **The local API, sending again after a failure, and renewing a certificate.** These have only been tested against a fake FDMS.
 - **The Windows program.** Its tests pass, but it hasn't been used with ZIMRA's system.
 
-[Section 13 of the design](https://github.com/cbalufu/tela-fiscal/blob/main/DESIGN.md#13-open-questions) has the full list. If you find an answer, please [open an issue](https://github.com/cbalufu/tela-fiscal/issues), without taxpayer details or keys.
+[Section 13 of the design](https://github.com/hue-80/tela-fiscal/blob/main/DESIGN.md#13-open-questions) has the full list. If you find an answer, please [open an issue](https://github.com/hue-80/tela-fiscal/issues), without taxpayer details or keys.
 
 ## Not built yet
 
